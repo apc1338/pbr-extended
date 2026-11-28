@@ -1,0 +1,20 @@
+{
+	"luci-app-pbr-groups": {
+		"description": "Grant access to PBR Groups management",
+		"read": {
+			"ubus": {
+				"pbr-groups": [
+					"get_groups"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"pbr-groups": [
+					"save_groups",
+					"apply"
+				]
+			}
+		}
+	}
+}

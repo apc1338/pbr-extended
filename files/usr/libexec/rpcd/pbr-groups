@@ -1,0 +1,166 @@
+#!/usr/bin/ucode
+'use strict';
+
+import { readfile, writefile, mkdir } from 'fs';
+import { cursor } from 'uci';
+
+const GROUPS_FILE = '/etc/pbr/groups.json';
+const DNSMASQ_FILE = '/etc/pbr/awg0_domains.dnsmasq';
+
+function resolve_policy_id(c) {
+	if (c.get('pbr', 'cfg096ff5')) return 'cfg096ff5';
+	if (c.get('pbr', 'pbr_groups_awg0')) return 'pbr_groups_awg0';
+	let found = null;
+	c.foreach('pbr', 'policy', function(s) {
+		if (!found && (s.name == 'MagiTrickle Subnets' || s.name == 'PBR Groups (awg0)'))
+			found = s['.name'];
+	});
+	if (found) return found;
+	c.set('pbr', 'pbr_groups_awg0', 'policy');
+	c.set('pbr', 'pbr_groups_awg0', 'name', 'PBR Groups (awg0)');
+	c.set('pbr', 'pbr_groups_awg0', 'interface', 'awg0');
+	c.set('pbr', 'pbr_groups_awg0', 'enabled', '1');
+	return 'pbr_groups_awg0';
+}
+
+function read_groups() {
+	let raw = readfile(GROUPS_FILE);
+	if (!raw) return { groups: [] };
+	try {
+		let parsed = json(raw);
+		if (type(parsed) == 'object' && type(parsed.groups) == 'array')
+			return parsed;
+	} catch (e) {}
+	return { groups: [] };
+}
+
+function get_interfaces() {
+	let c = cursor();
+	let ifaces = ['awg0', 'wan', 'ignore'];
+	let supp = c.get('pbr', 'config', 'supported_interface');
+	if (type(supp) == 'array') {
+		for (let i in supp) {
+			if (!(i in ifaces)) push(ifaces, i);
+		}
+	}
+	return ifaces;
+}
+
+function extract_val(item) {
+	if (type(item) == 'string') return { val: trim(item), en: true };
+	if (type(item) == 'object') return { val: trim(item.value || ''), en: item.enable !== false };
+	return { val: '', en: false };
+}
+
+function apply_config() {
+	let data = read_groups();
+	let domains_awg = [];
+	let subnets_awg = [];
+	let seen_d = {};
+	let seen_s = {};
+
+	for (let g in data.groups) {
+		if (!g.enable) continue;
+		if (g.interface != 'awg0') continue;
+		if (type(g.domains) == 'array') {
+			for (let item in g.domains) {
+				let e = extract_val(item);
+				if (e.en && e.val != '' && !seen_d[e.val]) {
+					seen_d[e.val] = true;
+					push(domains_awg, e.val);
+				}
+			}
+		}
+		if (type(g.subnets) == 'array') {
+			for (let item in g.subnets) {
+				let e = extract_val(item);
+				if (e.en && e.val != '' && !seen_s[e.val]) {
+					seen_s[e.val] = true;
+					push(subnets_awg, e.val);
+				}
+			}
+		}
+	}
+
+	let c = cursor();
+	let policy_id = resolve_policy_id(c);
+	let nftset_name = 'pbr_awg0_4_dst_ip_' + policy_id;
+
+	mkdir('/etc/pbr');
+	let lines = [];
+	for (let d in domains_awg) {
+		push(lines, sprintf('nftset=/%s/4#inet#fw4#%s', d, nftset_name));
+	}
+	writefile(DNSMASQ_FILE, join('\n', lines) + '\n');
+
+	let dest_list = ['youtube.com'];
+	for (let s in subnets_awg) push(dest_list, s);
+
+	c.set('pbr', policy_id, 'dest_addr', join(' ', dest_list));
+	c.set('pbr', policy_id, 'enabled', '1');
+	c.commit('pbr');
+
+	system('/etc/init.d/pbr restart >/dev/null 2>&1');
+	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+
+	return {
+		ok: true,
+		domains: length(domains_awg),
+		subnets: length(subnets_awg)
+	};
+}
+
+let methods = {
+	get_groups: {
+		call: function() {
+			let data = read_groups();
+			return {
+				groups: data.groups,
+				interfaces: get_interfaces()
+			};
+		}
+	},
+	save_groups: {
+		args: { data: '' },
+		call: function(req) {
+			if (!req.args || type(req.args.data) != 'string')
+				return { ok: false, error: 'Missing data' };
+			let parsed;
+			try {
+				parsed = json(req.args.data);
+			} catch (e) {
+				return { ok: false, error: 'Invalid JSON' };
+			}
+			if (type(parsed) != 'object' || type(parsed.groups) != 'array')
+				return { ok: false, error: 'Invalid groups format' };
+			mkdir('/etc/pbr');
+			writefile(GROUPS_FILE, sprintf('%.2J\n', parsed));
+			return { ok: true };
+		}
+	},
+	apply: {
+		call: function() {
+			return apply_config();
+		}
+	}
+};
+
+if (ARGV[0] == 'list') {
+	let out = {};
+	for (let name, spec in methods)
+		out[name] = spec.args || {};
+	print(sprintf('%J\n', out));
+} else if (ARGV[0] == 'call') {
+	let fn = methods[ARGV[1]];
+	if (!fn) {
+		print(sprintf('%J\n', { error: 'Unknown method' }));
+		exit(1);
+	}
+	let input = {};
+	let raw = readfile('/dev/stdin');
+	if (raw && trim(raw) != '') {
+		try { input = json(raw); } catch (e) {}
+	}
+	let res = fn.call({ args: input });
+	print(sprintf('%J\n', res));
+}
