@@ -5,6 +5,7 @@ import { readfile, writefile, mkdir, open, stat, popen } from 'fs';
 import { cursor } from 'uci';
 
 const GROUPS_FILE = '/etc/pbr/groups.json';
+const UPLOAD_TMP = '/tmp/pbr-groups-upload.tmp';
 const DNSMASQ_FILE = '/etc/pbr/awg0_domains.dnsmasq';
 const LOG_FILE = '/tmp/dnsmasq.log';
 
@@ -101,8 +102,7 @@ function apply_config() {
 	c.set('pbr', policy_id, 'enabled', '1');
 	c.commit('pbr');
 
-	system('/etc/init.d/pbr restart >/dev/null 2>&1');
-	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	system('(/etc/init.d/pbr restart; /etc/init.d/dnsmasq restart) >/dev/null 2>&1 &');
 
 	return {
 		ok: true,
@@ -143,7 +143,7 @@ function set_monitor(enabled) {
 	if (!enabled) {
 		writefile(LOG_FILE, '');
 	}
-	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1 &');
 	return { ok: true, enabled: enabled };
 }
 
@@ -152,8 +152,6 @@ function get_nftset_ips() {
 	let c = cursor();
 	let policy_id = resolve_policy_id(c);
 	let set_name = 'pbr_awg0_4_dst_ip_' + policy_id;
-	let f = open('/proc/self/fd/0', 'r');
-	if (f) f.close();
 
 	let pipe = popen('nft list set inet fw4 ' + set_name + ' 2>/dev/null', 'r');
 	if (!pipe) return ips;
@@ -207,7 +205,7 @@ function get_recent_queries() {
 
 	let f = open(LOG_FILE, 'r');
 	if (!f) return { enabled: enabled, entries: [] };
-	let tail_bytes = 250000;
+	let tail_bytes = 200000;
 	if (st.size > tail_bytes) {
 		f.seek(st.size - tail_bytes, 0);
 	}
@@ -257,7 +255,7 @@ function get_recent_queries() {
 			in_nftset: in_nft
 		});
 
-		if (length(entries) >= 150) break;
+		if (length(entries) >= 120) break;
 	}
 
 	return { enabled: enabled, entries: entries };
@@ -289,6 +287,63 @@ let methods = {
 			mkdir('/etc/pbr');
 			writefile(GROUPS_FILE, sprintf('%.2J\n', parsed));
 			return { ok: true };
+		}
+	},
+	save_chunk: {
+		args: { idx: 0, total: 1, chunk: '' },
+		call: function(req) {
+			let idx = req.args ? req.args.idx : 0;
+			let total = req.args ? req.args.total : 1;
+			let chunk = req.args ? req.args.chunk : '';
+			if (type(chunk) != 'string') return { ok: false, error: 'Invalid chunk' };
+			let mode = (idx == 0) ? 'w' : 'a';
+			let f = open(UPLOAD_TMP, mode);
+			if (!f) return { ok: false, error: 'Cannot open temp file' };
+			f.write(chunk);
+			f.close();
+			if (idx + 1 >= total) {
+				let raw = readfile(UPLOAD_TMP);
+				let parsed;
+				try {
+					parsed = json(raw);
+				} catch (e) {
+					return { ok: false, error: 'Invalid JSON after reassembly' };
+				}
+				if (type(parsed) != 'object' || type(parsed.groups) != 'array')
+					return { ok: false, error: 'Invalid groups format' };
+				mkdir('/etc/pbr');
+				writefile(GROUPS_FILE, sprintf('%.2J\n', parsed));
+			}
+			return { ok: true };
+		}
+	},
+	add_item: {
+		args: { group_id: '', kind: '', value: '' },
+		call: function(req) {
+			let gid = req.args ? req.args.group_id : '';
+			let kind = req.args ? req.args.kind : '';
+			let val = trim(req.args ? (req.args.value || '') : '');
+			if (gid == '' || val == '') return { ok: false, error: 'Missing arguments' };
+			let data = read_groups();
+			let target = null;
+			for (let g in data.groups) {
+				if (g.id == gid) { target = g; break; }
+			}
+			if (!target) return { ok: false, error: 'Group not found' };
+			let arr = (kind == 'subnet') ? target.subnets : target.domains;
+			if (type(arr) != 'array') {
+				arr = [];
+				if (kind == 'subnet') target.subnets = arr;
+				else target.domains = arr;
+			}
+			for (let it in arr) {
+				let e = extract_val(it);
+				if (e.val == val) return { ok: true, duplicate: true, group_name: target.name };
+			}
+			unshift(arr, { value: val, enable: true });
+			mkdir('/etc/pbr');
+			writefile(GROUPS_FILE, sprintf('%.2J\n', data));
+			return { ok: true, duplicate: false, group_name: target.name };
 		}
 	},
 	apply: {

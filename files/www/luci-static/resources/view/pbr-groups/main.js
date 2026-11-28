@@ -4,7 +4,8 @@
 'require ui';
 
 var callGetGroups = rpc.declare({ object: 'pbr-groups', method: 'get_groups' });
-var callSaveGroups = rpc.declare({ object: 'pbr-groups', method: 'save_groups', params: ['data'] });
+var callSaveChunk = rpc.declare({ object: 'pbr-groups', method: 'save_chunk', params: ['idx', 'total', 'chunk'] });
+var callAddItem = rpc.declare({ object: 'pbr-groups', method: 'add_item', params: ['group_id', 'kind', 'value'] });
 var callApply = rpc.declare({ object: 'pbr-groups', method: 'apply' });
 var callSetMonitor = rpc.declare({ object: 'pbr-groups', method: 'set_monitor', params: ['enabled'] });
 var callClearLog = rpc.declare({ object: 'pbr-groups', method: 'clear_log' });
@@ -89,6 +90,7 @@ return view.extend({
 	},
 
 	addToGroup: function(groupId, value, kind) {
+		var self = this;
 		var g = null;
 		this.groups.forEach(function(item) {
 			if (item.id === groupId) g = item;
@@ -100,11 +102,20 @@ return view.extend({
 			ui.addNotification(null, E('p', value + ' уже есть в группе «' + g.name + '».'), 'info');
 			return;
 		}
-		list.unshift({ value: value, enable: true });
-		this.dirty = true;
-		this.renderStats();
-		this.refreshList();
-		ui.addNotification(null, E('p', 'Добавлено ' + value + ' → «' + g.name + '». Нажмите «Сохранить и применить».'), 'info');
+		callAddItem(groupId, kind, value).then(function(res) {
+			if (!res || !res.ok) {
+				throw new Error((res && res.error) || 'Ошибка добавления');
+			}
+			if (!res.duplicate) {
+				list.unshift({ value: value, enable: true });
+			}
+			self.dirty = true;
+			self.renderStats();
+			self.refreshList();
+			ui.addNotification(null, E('p', 'Добавлено ' + value + ' → «' + g.name + '». Нажмите «Сохранить и применить».'), 'info');
+		}).catch(function(err) {
+			ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'error');
+		});
 	},
 
 	openEditModal: function(group, isNew) {
@@ -511,17 +522,35 @@ return view.extend({
 			E('p', { 'class': 'spinning' }, 'Сохранение групп и перезапуск PBR / dnsmasq...')
 		]);
 
-		return callSaveGroups(JSON.stringify({ groups: this.groups })).then(function(res) {
-			if (!res || !res.ok) {
-				throw new Error((res && res.error) || 'Ошибка сохранения');
-			}
+		var payload = JSON.stringify({ groups: this.groups });
+		var chunkSize = 24576;
+		var chunks = [];
+		for (var i = 0; i < payload.length; i += chunkSize) {
+			chunks.push(payload.slice(i, i + chunkSize));
+		}
+		if (chunks.length === 0) chunks.push('{"groups":[]}');
+
+		var chain = Promise.resolve();
+		chunks.forEach(function(ch, idx) {
+			chain = chain.then(function() {
+				return callSaveChunk(idx, chunks.length, ch).then(function(res) {
+					if (!res || !res.ok) {
+						throw new Error((res && res.error) || 'Ошибка сохранения фрагмента ' + idx);
+					}
+				});
+			});
+		});
+
+		return chain.then(function() {
 			return callApply();
 		}).then(function(res) {
 			self.dirty = false;
 			ui.hideModal();
 			self.renderStats();
-			ui.addNotification(null, E('p', 'Применено: ' + res.domains + ' доменов и ' + res.subnets + ' подсетей для awg0.'), 'info');
-			if (self.activeMainTab === 'monitor') self.reloadMonitor();
+			ui.addNotification(null, E('p', 'Применено: ' + res.domains + ' доменов и ' + res.subnets + ' подсетей для awg0 (службы перезапускаются в фоне ~5 сек).'), 'info');
+			if (self.activeMainTab === 'monitor') {
+				setTimeout(function() { self.reloadMonitor(); }, 3000);
+			}
 		}).catch(function(err) {
 			ui.hideModal();
 			ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'error');

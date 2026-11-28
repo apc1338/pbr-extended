@@ -14,6 +14,8 @@
 			"ubus": {
 				"pbr-groups": [
 					"save_groups",
+					"save_chunk",
+					"add_item",
 					"apply",
 					"set_monitor",
 					"clear_log"
