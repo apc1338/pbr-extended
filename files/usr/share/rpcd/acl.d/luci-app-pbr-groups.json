@@ -4,7 +4,9 @@
 		"read": {
 			"ubus": {
 				"pbr-groups": [
-					"get_groups"
+					"get_groups",
+					"get_monitor_status",
+					"get_recent_queries"
 				]
 			}
 		},
@@ -12,7 +14,9 @@
 			"ubus": {
 				"pbr-groups": [
 					"save_groups",
-					"apply"
+					"apply",
+					"set_monitor",
+					"clear_log"
 				]
 			}
 		}

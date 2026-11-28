@@ -3,30 +3,28 @@
 'require rpc';
 'require ui';
 
-var callGetGroups = rpc.declare({
-	object: 'pbr-groups',
-	method: 'get_groups'
-});
-
-var callSaveGroups = rpc.declare({
-	object: 'pbr-groups',
-	method: 'save_groups',
-	params: ['data']
-});
-
-var callApply = rpc.declare({
-	object: 'pbr-groups',
-	method: 'apply'
-});
+var callGetGroups = rpc.declare({ object: 'pbr-groups', method: 'get_groups' });
+var callSaveGroups = rpc.declare({ object: 'pbr-groups', method: 'save_groups', params: ['data'] });
+var callApply = rpc.declare({ object: 'pbr-groups', method: 'apply' });
+var callSetMonitor = rpc.declare({ object: 'pbr-groups', method: 'set_monitor', params: ['enabled'] });
+var callClearLog = rpc.declare({ object: 'pbr-groups', method: 'clear_log' });
+var callGetRecent = rpc.declare({ object: 'pbr-groups', method: 'get_recent_queries' });
 
 return view.extend({
 	groups: [],
 	interfaces: ['awg0'],
 	searchQuery: '',
 	dirty: false,
+	activeMainTab: 'groups',
+	monitorEnabled: false,
+	monitorEntries: [],
+	monitorFilter: '',
+	onlyDirect: false,
+	autoRefreshTimer: null,
+	selectedTargetGroupId: '',
 
 	load: function() {
-		return callGetGroups();
+		return Promise.all([callGetGroups(), callGetRecent()]);
 	},
 
 	genId: function() {
@@ -88,6 +86,25 @@ return view.extend({
 				' | Активных доменов: ' + s.domains + ' | Подсетей: ' + s.subnets +
 				(this.dirty ? ' (есть несохранённые изменения)' : '');
 		}
+	},
+
+	addToGroup: function(groupId, value, kind) {
+		var g = null;
+		this.groups.forEach(function(item) {
+			if (item.id === groupId) g = item;
+		});
+		if (!g) return;
+		var list = (kind === 'subnet') ? g.subnets : g.domains;
+		var exists = list.some(function(x) { return x.value === value; });
+		if (exists) {
+			ui.addNotification(null, E('p', value + ' уже есть в группе «' + g.name + '».'), 'info');
+			return;
+		}
+		list.unshift({ value: value, enable: true });
+		this.dirty = true;
+		this.renderStats();
+		this.refreshList();
+		ui.addNotification(null, E('p', 'Добавлено ' + value + ' → «' + g.name + '». Нажмите «Сохранить и применить».'), 'info');
 	},
 
 	openEditModal: function(group, isNew) {
@@ -374,6 +391,120 @@ return view.extend({
 		this.renderStats();
 	},
 
+	refreshMonitor: function() {
+		var container = document.getElementById('pbr-monitor-list');
+		var toggleBtn = document.getElementById('pbr-monitor-toggle');
+		if (!container) return;
+
+		if (toggleBtn) {
+			toggleBtn.textContent = this.monitorEnabled ? 'Мониторинг: ВКЛ (выключить)' : 'Мониторинг: ВЫКЛ (включить)';
+			toggleBtn.className = this.monitorEnabled ? 'btn cbi-button-positive' : 'btn';
+		}
+
+		while (container.firstChild) container.removeChild(container.firstChild);
+
+		var self = this;
+		if (!this.selectedTargetGroupId && this.groups.length) {
+			this.selectedTargetGroupId = this.groups[0].id;
+		}
+
+		var q = (this.monitorFilter || '').toLowerCase();
+		var tbl = E('table', { 'class': 'table cbi-section-table' }, [
+			E('tr', { 'class': 'tr table-titles' }, [
+				E('th', { 'class': 'th', 'style': 'width: 120px;' }, 'Время'),
+				E('th', { 'class': 'th' }, 'Домен'),
+				E('th', { 'class': 'th', 'style': 'width: 130px;' }, 'IP ответа'),
+				E('th', { 'class': 'th', 'style': 'width: 110px;' }, 'Клиент'),
+				E('th', { 'class': 'th', 'style': 'width: 170px;' }, 'Маршрут'),
+				E('th', { 'class': 'th right', 'style': 'width: 260px;' }, 'Добавить в группу')
+			])
+		]);
+
+		var shown = 0;
+		(this.monitorEntries || []).forEach(function(e) {
+			if (self.onlyDirect && e.via_pbr) return;
+			if (q) {
+				var hit = (e.domain || '').toLowerCase().indexOf(q) !== -1 ||
+					(e.ip || '').indexOf(q) !== -1 ||
+					(e.client || '').indexOf(q) !== -1;
+				if (!hit) return;
+			}
+			shown++;
+
+			var routeBadge;
+			if (e.via_pbr) {
+				routeBadge = E('span', {
+					'style': 'display: inline-block; padding: 2px 8px; border-radius: 4px; background: #2e7d32; color: #fff; font-size: 12px;'
+				}, 'awg0' + (e.group ? ' (' + e.group + ')' : ' (nftset)'));
+			} else {
+				routeBadge = E('span', {
+					'style': 'display: inline-block; padding: 2px 8px; border-radius: 4px; background: #757575; color: #fff; font-size: 12px;'
+				}, 'WAN (напрямую)');
+			}
+
+			var grpSel = E('select', {
+				'class': 'cbi-input-select',
+				'style': 'width: 130px; font-size: 12px;'
+			}, self.groups.map(function(g) {
+				return E('option', {
+					'value': g.id,
+					'selected': (g.id === self.selectedTargetGroupId) ? 'selected' : null
+				}, g.name);
+			}));
+
+			var addDomBtn = E('button', {
+				'class': 'btn cbi-button-add',
+				'style': 'padding: 2px 8px; font-size: 12px;',
+				'click': function() {
+					self.selectedTargetGroupId = grpSel.value;
+					self.addToGroup(grpSel.value, e.domain, 'domain');
+				}
+			}, '+ Домен');
+
+			var actionNodes = [grpSel, ' ', addDomBtn];
+			if (e.ip) {
+				actionNodes.push(' ');
+				actionNodes.push(E('button', {
+					'class': 'btn',
+					'style': 'padding: 2px 8px; font-size: 12px;',
+					'click': function() {
+						self.selectedTargetGroupId = grpSel.value;
+						self.addToGroup(grpSel.value, e.ip + '/32', 'subnet');
+					}
+				}, '+ IP'));
+			}
+
+			tbl.appendChild(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td', 'style': 'font-size: 12px; color: #666;' }, e.time || ''),
+				E('td', { 'class': 'td', 'style': 'font-family: monospace; font-size: 12px;' }, e.domain),
+				E('td', { 'class': 'td', 'style': 'font-family: monospace; font-size: 12px;' }, e.ip || '—'),
+				E('td', { 'class': 'td', 'style': 'font-size: 12px;' }, e.client),
+				E('td', { 'class': 'td' }, routeBadge),
+				E('td', { 'class': 'td right', 'style': 'white-space: nowrap;' }, actionNodes)
+			]));
+		});
+
+		if (shown === 0) {
+			var msg = this.monitorEnabled
+				? 'Запросов пока нет (откройте сайт на устройстве и нажмите «Обновить»).'
+				: 'Мониторинг выключен. Включите его кнопкой выше, чтобы видеть DNS-запросы.';
+			tbl.appendChild(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td', 'colspan': '6', 'style': 'text-align: center; color: #888;' }, msg)
+			]));
+		}
+
+		container.appendChild(tbl);
+	},
+
+	reloadMonitor: function() {
+		var self = this;
+		return callGetRecent().then(function(res) {
+			self.monitorEnabled = !!(res && res.enabled);
+			self.monitorEntries = (res && Array.isArray(res.entries)) ? res.entries : [];
+			self.refreshMonitor();
+		});
+	},
+
 	saveAndApply: function() {
 		var self = this;
 		ui.showModal('Применение...', [
@@ -390,16 +521,40 @@ return view.extend({
 			ui.hideModal();
 			self.renderStats();
 			ui.addNotification(null, E('p', 'Применено: ' + res.domains + ' доменов и ' + res.subnets + ' подсетей для awg0.'), 'info');
+			if (self.activeMainTab === 'monitor') self.reloadMonitor();
 		}).catch(function(err) {
 			ui.hideModal();
 			ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'error');
 		});
 	},
 
-	render: function(data) {
+	switchMainTab: function(tab) {
+		this.activeMainTab = tab;
+		var gPane = document.getElementById('pbr-pane-groups');
+		var mPane = document.getElementById('pbr-pane-monitor');
+		var gTab = document.getElementById('pbr-tab-groups');
+		var mTab = document.getElementById('pbr-tab-monitor');
+		if (gPane && mPane) {
+			gPane.style.display = (tab === 'groups') ? '' : 'none';
+			mPane.style.display = (tab === 'monitor') ? '' : 'none';
+		}
+		if (gTab && mTab) {
+			gTab.className = (tab === 'groups') ? 'cbi-tab' : 'cbi-tab-disabled';
+			mTab.className = (tab === 'monitor') ? 'cbi-tab' : 'cbi-tab-disabled';
+		}
+		if (tab === 'monitor') {
+			this.reloadMonitor();
+		}
+	},
+
+	render: function(results) {
 		var self = this;
-		this.groups = this.normGroups(data && data.groups);
-		this.interfaces = (data && Array.isArray(data.interfaces) && data.interfaces.length) ? data.interfaces : ['awg0', 'wan', 'ignore'];
+		var data = results[0] || {};
+		var mon = results[1] || {};
+		this.groups = this.normGroups(data.groups);
+		this.interfaces = (Array.isArray(data.interfaces) && data.interfaces.length) ? data.interfaces : ['awg0', 'wan', 'ignore'];
+		this.monitorEnabled = !!mon.enabled;
+		this.monitorEntries = Array.isArray(mon.entries) ? mon.entries : [];
 
 		var searchInput = E('input', {
 			'type': 'text',
@@ -463,50 +618,122 @@ return view.extend({
 			}
 		});
 
+		var monSearchInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': 'Фильтр по домену, IP или клиенту...',
+			'style': 'width: 240px;',
+			'input': function(ev) {
+				self.monitorFilter = ev.target.value;
+				self.refreshMonitor();
+			}
+		});
+
+		var onlyDirectChk = E('input', {
+			'type': 'checkbox',
+			'change': function(ev) {
+				self.onlyDirect = ev.target.checked;
+				self.refreshMonitor();
+			}
+		});
+
+		var autoRefreshChk = E('input', {
+			'type': 'checkbox',
+			'change': function(ev) {
+				if (self.autoRefreshTimer) {
+					clearInterval(self.autoRefreshTimer);
+					self.autoRefreshTimer = null;
+				}
+				if (ev.target.checked) {
+					self.autoRefreshTimer = setInterval(function() {
+						if (self.activeMainTab === 'monitor') self.reloadMonitor();
+					}, 5000);
+				}
+			}
+		});
+
 		var viewEl = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'PBR Groups'),
-			E('div', { 'class': 'cbi-map-descr' }, 'Управление группами доменов и подсетей для Policy Routing (awg0).'),
+			E('div', { 'class': 'cbi-map-descr' }, 'Управление группами доменов и подсетей для Policy Routing (awg0) + живой мониторинг DNS.'),
 			E('div', { 'id': 'pbr-groups-stats', 'style': 'margin-bottom: 12px; font-weight: bold;' }, ''),
-			E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px;' }, [
-				searchInput,
-				E('button', {
-					'class': 'btn cbi-button-add',
-					'click': function() {
-						self.openEditModal({
-							id: self.genId(),
-							name: '',
-							enable: true,
-							interface: 'awg0',
-							domains: [],
-							subnets: []
-						}, true);
-					}
-				}, '+ Новая группа'),
-				E('button', {
-					'class': 'btn',
-					'click': function() { fileInput.click(); }
-				}, 'Импорт JSON / .mtrickle'),
-				E('button', {
-					'class': 'btn',
-					'click': function() {
-						var blob = new Blob([JSON.stringify({ groups: self.groups }, null, 2)], { type: 'application/json' });
-						var a = document.createElement('a');
-						a.href = URL.createObjectURL(blob);
-						a.download = 'pbr-groups.json';
-						a.click();
-					}
-				}, 'Экспорт JSON'),
-				E('button', {
-					'class': 'btn cbi-button-apply',
-					'style': 'margin-left: auto;',
-					'click': function() { self.saveAndApply(); }
-				}, 'Сохранить и применить'),
-				fileInput
+			E('ul', { 'class': 'cbi-tabmenu' }, [
+				E('li', { 'id': 'pbr-tab-groups', 'class': 'cbi-tab' }, [
+					E('a', { 'href': '#', 'click': function(ev) { ev.preventDefault(); self.switchMainTab('groups'); } }, 'Группы правил')
+				]),
+				E('li', { 'id': 'pbr-tab-monitor', 'class': 'cbi-tab-disabled' }, [
+					E('a', { 'href': '#', 'click': function(ev) { ev.preventDefault(); self.switchMainTab('monitor'); } }, 'Мониторинг DNS')
+				])
 			]),
-			E('div', { 'id': 'pbr-groups-list', 'class': 'cbi-section' })
+			E('div', { 'id': 'pbr-pane-groups' }, [
+				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0;' }, [
+					searchInput,
+					E('button', {
+						'class': 'btn cbi-button-add',
+						'click': function() {
+							self.openEditModal({
+								id: self.genId(),
+								name: '',
+								enable: true,
+								interface: 'awg0',
+								domains: [],
+								subnets: []
+							}, true);
+						}
+					}, '+ Новая группа'),
+					E('button', { 'class': 'btn', 'click': function() { fileInput.click(); } }, 'Импорт JSON / .mtrickle'),
+					E('button', {
+						'class': 'btn',
+						'click': function() {
+							var blob = new Blob([JSON.stringify({ groups: self.groups }, null, 2)], { type: 'application/json' });
+							var a = document.createElement('a');
+							a.href = URL.createObjectURL(blob);
+							a.download = 'pbr-groups.json';
+							a.click();
+						}
+					}, 'Экспорт JSON'),
+					E('button', {
+						'class': 'btn cbi-button-apply',
+						'style': 'margin-left: auto;',
+						'click': function() { self.saveAndApply(); }
+					}, 'Сохранить и применить'),
+					fileInput
+				]),
+				E('div', { 'id': 'pbr-groups-list', 'class': 'cbi-section' })
+			]),
+			E('div', { 'id': 'pbr-pane-monitor', 'style': 'display: none;' }, [
+				E('div', { 'style': 'display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0;' }, [
+					E('button', {
+						'id': 'pbr-monitor-toggle',
+						'class': 'btn',
+						'click': function() {
+							var target = !self.monitorEnabled;
+							callSetMonitor(target).then(function() {
+								return self.reloadMonitor();
+							});
+						}
+					}, 'Мониторинг'),
+					E('button', { 'class': 'btn', 'click': function() { self.reloadMonitor(); } }, 'Обновить'),
+					E('button', {
+						'class': 'btn cbi-button-remove',
+						'click': function() { callClearLog().then(function() { return self.reloadMonitor(); }); }
+					}, 'Очистить лог'),
+					monSearchInput,
+					E('label', { 'style': 'display: inline-flex; align-items: center; gap: 4px;' }, [onlyDirectChk, 'Только WAN']),
+					E('label', { 'style': 'display: inline-flex; align-items: center; gap: 4px;' }, [autoRefreshChk, 'Авто (5с)']),
+					E('button', {
+						'class': 'btn cbi-button-apply',
+						'style': 'margin-left: auto;',
+						'click': function() { self.saveAndApply(); }
+					}, 'Сохранить и применить')
+				]),
+				E('div', { 'id': 'pbr-monitor-list', 'class': 'cbi-section' })
+			])
 		]);
 
-		setTimeout(function() { self.refreshList(); }, 0);
+		setTimeout(function() {
+			self.refreshList();
+			self.refreshMonitor();
+		}, 0);
 		return viewEl;
 	},
 

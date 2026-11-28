@@ -1,11 +1,12 @@
 #!/usr/bin/ucode
 'use strict';
 
-import { readfile, writefile, mkdir } from 'fs';
+import { readfile, writefile, mkdir, open, stat } from 'fs';
 import { cursor } from 'uci';
 
 const GROUPS_FILE = '/etc/pbr/groups.json';
 const DNSMASQ_FILE = '/etc/pbr/awg0_domains.dnsmasq';
+const LOG_FILE = '/tmp/dnsmasq.log';
 
 function resolve_policy_id(c) {
 	if (c.get('pbr', 'cfg096ff5')) return 'cfg096ff5';
@@ -110,6 +111,158 @@ function apply_config() {
 	};
 }
 
+function is_monitor_enabled() {
+	let c = cursor();
+	let lq = null;
+	let lf = null;
+	c.foreach('dhcp', 'dnsmasq', function(s) {
+		if (lq === null) {
+			lq = s.logqueries;
+			lf = s.logfacility;
+		}
+	});
+	return (lq == '1' && lf == LOG_FILE);
+}
+
+function set_monitor(enabled) {
+	let c = cursor();
+	let sec = null;
+	c.foreach('dhcp', 'dnsmasq', function(s) {
+		if (!sec) sec = s['.name'];
+	});
+	if (!sec) return { ok: false, error: 'No dnsmasq section' };
+
+	if (enabled) {
+		c.set('dhcp', sec, 'logqueries', '1');
+		c.set('dhcp', sec, 'logfacility', LOG_FILE);
+	} else {
+		c.delete('dhcp', sec, 'logqueries');
+		c.delete('dhcp', sec, 'logfacility');
+	}
+	c.commit('dhcp');
+	if (!enabled) {
+		writefile(LOG_FILE, '');
+	}
+	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1');
+	return { ok: true, enabled: enabled };
+}
+
+function get_nftset_ips() {
+	let ips = {};
+	let c = cursor();
+	let policy_id = resolve_policy_id(c);
+	let set_name = 'pbr_awg0_4_dst_ip_' + policy_id;
+	let f = open('/proc/self/fd/0', 'r');
+	if (f) f.close();
+
+	let pipe = popen('nft list set inet fw4 ' + set_name + ' 2>/dev/null', 'r');
+	if (!pipe) return ips;
+	let content = pipe.read('all');
+	pipe.close();
+	if (!content) return ips;
+
+	let m = match(content, /elements\s*=\s*\{([^}]*)\}/s);
+	if (m && m[1]) {
+		for (let tok in split(m[1], ',')) {
+			let ip = trim(tok);
+			if (ip != '') ips[ip] = true;
+		}
+	}
+	return ips;
+}
+
+function build_domain_index(groups) {
+	let idx = {};
+	for (let g in groups) {
+		if (!g.enable || g.interface != 'awg0') continue;
+		if (type(g.domains) != 'array') continue;
+		for (let item in g.domains) {
+			let e = extract_val(item);
+			if (e.en && e.val != '') {
+				let d = lc(e.val);
+				if (!idx[d]) idx[d] = g.name;
+			}
+		}
+	}
+	return idx;
+}
+
+function match_domain(domain, idx) {
+	let d = lc(domain);
+	if (idx[d]) return idx[d];
+	let parts = split(d, '.');
+	for (let i = 1; i < length(parts) - 1; i++) {
+		let sub = join('.', slice(parts, i));
+		if (idx[sub]) return idx[sub];
+	}
+	return null;
+}
+
+function get_recent_queries() {
+	let enabled = is_monitor_enabled();
+	let st = stat(LOG_FILE);
+	if (!st || st.size == 0) {
+		return { enabled: enabled, entries: [] };
+	}
+
+	let f = open(LOG_FILE, 'r');
+	if (!f) return { enabled: enabled, entries: [] };
+	let tail_bytes = 250000;
+	if (st.size > tail_bytes) {
+		f.seek(st.size - tail_bytes, 0);
+	}
+	let raw = f.read('all');
+	f.close();
+
+	let lines = split(raw || '', '\n');
+	let ip_map = {};
+	let queries = [];
+
+	for (let line in lines) {
+		let mq = match(line, /^(\w+\s+\d+\s+\d+:\d+:\d+)\s+dnsmasq\[\d+\]:\s+query\[A+\]\s+(\S+)\s+from\s+(\S+)/);
+		if (mq) {
+			push(queries, { time: mq[1], domain: mq[2], client: mq[3] });
+			continue;
+		}
+		let mr = match(line, /dnsmasq\[\d+\]:\s+(?:reply|cached)\s+(\S+)\s+is\s+(\d+\.\d+\.\d+\.\d+)/);
+		if (mr) {
+			ip_map[mr[1]] = mr[2];
+		}
+	}
+
+	let data = read_groups();
+	let dom_idx = build_domain_index(data.groups);
+	let nft_ips = get_nftset_ips();
+
+	let seen = {};
+	let entries = [];
+	for (let i = length(queries) - 1; i >= 0; i--) {
+		let q = queries[i];
+		let key = q.domain + '|' + q.client;
+		if (seen[key]) continue;
+		seen[key] = true;
+
+		let ip = ip_map[q.domain] || '';
+		let grp = match_domain(q.domain, dom_idx);
+		let in_nft = (ip != '' && nft_ips[ip]) ? true : false;
+		let via_pbr = (grp != null || in_nft);
+
+		push(entries, {
+			time: q.time,
+			domain: q.domain,
+			client: q.client,
+			ip: ip,
+			via_pbr: via_pbr,
+			group: grp,
+			in_nftset: in_nft
+		});
+
+		if (length(entries) >= 150) break;
+	}
+
+	return { enabled: enabled, entries: entries };
+}
+
 let methods = {
 	get_groups: {
 		call: function() {
@@ -141,6 +294,28 @@ let methods = {
 	apply: {
 		call: function() {
 			return apply_config();
+		}
+	},
+	get_monitor_status: {
+		call: function() {
+			return { enabled: is_monitor_enabled() };
+		}
+	},
+	set_monitor: {
+		args: { enabled: false },
+		call: function(req) {
+			return set_monitor(!!(req.args && req.args.enabled));
+		}
+	},
+	clear_log: {
+		call: function() {
+			writefile(LOG_FILE, '');
+			return { ok: true };
+		}
+	},
+	get_recent_queries: {
+		call: function() {
+			return get_recent_queries();
 		}
 	}
 };
