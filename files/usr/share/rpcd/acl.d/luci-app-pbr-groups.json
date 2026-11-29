@@ -1,12 +1,14 @@
 {
 	"luci-app-pbr-groups": {
-		"description": "Grant access to PBR Groups management",
+		"description": "Grant access to PBR Extended and Proxy management",
 		"read": {
 			"ubus": {
 				"pbr-groups": [
 					"get_groups",
 					"get_monitor_status",
-					"get_recent_queries"
+					"get_recent_queries",
+					"get_proxy_status",
+					"proxy_job_status"
 				]
 			}
 		},
@@ -18,7 +20,61 @@
 					"add_item",
 					"apply",
 					"set_monitor",
-					"clear_log"
+					"clear_log",
+					"proxy_install",
+					"proxy_uninstall",
+					"awg_control",
+					"awg_save_profile",
+					"awg_delete_profile",
+					"awg_activate_profile",
+					"singbox_control",
+					"singbox_add_link",
+					"singbox_delete_proxy",
+					"singbox_activate",
+					"singbox_add_sub",
+					"singbox_refresh_sub",
+					"singbox_delete_sub",
+					"pbr_bind_proxy"
+				]
+			}
+		}
+	},
+	"unauthenticated": {
+		"description": "Allow LAN web UI access to PBR Extended without login",
+		"read": {
+			"ubus": {
+				"pbr-groups": [
+					"get_groups",
+					"get_monitor_status",
+					"get_recent_queries",
+					"get_proxy_status",
+					"proxy_job_status"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"pbr-groups": [
+					"save_groups",
+					"save_chunk",
+					"add_item",
+					"apply",
+					"set_monitor",
+					"clear_log",
+					"proxy_install",
+					"proxy_uninstall",
+					"awg_control",
+					"awg_save_profile",
+					"awg_delete_profile",
+					"awg_activate_profile",
+					"singbox_control",
+					"singbox_add_link",
+					"singbox_delete_proxy",
+					"singbox_activate",
+					"singbox_add_sub",
+					"singbox_refresh_sub",
+					"singbox_delete_sub",
+					"pbr_bind_proxy"
 				]
 			}
 		}

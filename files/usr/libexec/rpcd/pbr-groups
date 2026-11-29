@@ -8,6 +8,11 @@ const GROUPS_FILE = '/etc/pbr/groups.json';
 const UPLOAD_TMP = '/tmp/pbr-groups-upload.tmp';
 const DNSMASQ_FILE = '/etc/pbr/awg0_domains.dnsmasq';
 const LOG_FILE = '/tmp/dnsmasq.log';
+const AWG_PROFILES_FILE = '/etc/pbr/awg_profiles.json';
+const SB_STATE_FILE = '/etc/pbr/singbox_state.json';
+const SB_CONFIG_FILE = '/etc/sing-box/config.json';
+const JOB_LOG = '/tmp/pbr-proxy-job.log';
+const JOB_STATE = '/tmp/pbr-proxy-job.state';
 
 function resolve_policy_id(c) {
 	if (c.get('pbr', 'cfg096ff5')) return 'cfg096ff5';
@@ -135,13 +140,14 @@ function set_monitor(enabled) {
 	if (enabled) {
 		c.set('dhcp', sec, 'logqueries', '1');
 		c.set('dhcp', sec, 'logfacility', LOG_FILE);
+		system('touch ' + LOG_FILE + ' && chmod 666 ' + LOG_FILE);
 	} else {
 		c.delete('dhcp', sec, 'logqueries');
 		c.delete('dhcp', sec, 'logfacility');
 	}
 	c.commit('dhcp');
 	if (!enabled) {
-		writefile(LOG_FILE, '');
+		system(': > ' + LOG_FILE + ' && chmod 666 ' + LOG_FILE);
 	}
 	system('/etc/init.d/dnsmasq restart >/dev/null 2>&1 &');
 	return { ok: true, enabled: enabled };
@@ -217,7 +223,7 @@ function get_recent_queries() {
 	let queries = [];
 
 	for (let line in lines) {
-		let mq = match(line, /^([A-Za-z]+[ \t]+[0-9]+[ \t]+[0-9]+:[0-9]+:[0-9]+)[ \t]+dnsmasq\[[0-9]+\]:.*query\[(A|AAAA)\][ \t]+([^ \t]+)[ \t]+from[ \t]+([^ \t]+)/);
+		let mq = match(line, /^([A-Za-z]+[ \t]+[0-9]+[ \t]+[0-9]+:[0-9]+:[0-9]+)[ \t]+dnsmasq\[[0-9]+\]:.*query\[(A|AAAA|HTTPS)\][ \t]+([^ \t]+)[ \t]+from[ \t]+([^ \t]+)/);
 		if (mq) {
 			push(queries, { time: mq[1], domain: mq[3], client: mq[4] });
 			continue;
@@ -259,6 +265,694 @@ function get_recent_queries() {
 	}
 
 	return { enabled: enabled, entries: entries };
+}
+
+/* ================= PROXY MANAGEMENT (AmneziaWG + sing-box + PBR) ================= */
+
+function cmd_out(cmd) {
+	let p = popen(cmd + ' 2>/dev/null', 'r');
+	if (!p) return '';
+	let out = p.read('all') || '';
+	p.close();
+	return out;
+}
+
+function sh_quote(s) {
+	return "'" + replace(s || '', "'", "'\\''") + "'";
+}
+
+function gen_id() {
+	let r = trim(cmd_out('head -c 6 /dev/urandom | hexdump -ve "1/1 \\"%.2x\\""'));
+	return r != '' ? r : sprintf('%x', time());
+}
+
+function read_json_file(path, fallback) {
+	let raw = readfile(path);
+	if (!raw) return fallback;
+	try {
+		let parsed = json(raw);
+		if (type(parsed) == 'object') return parsed;
+	} catch (e) {}
+	return fallback;
+}
+
+function write_json_file(path, obj) {
+	mkdir('/etc/pbr');
+	writefile(path, sprintf('%.2J\n', obj));
+}
+
+function parse_awg_conf(conf) {
+	let iface = {};
+	let peer = {};
+	let sec = '';
+	for (let raw_line in split(conf || '', '\n')) {
+		let line = trim(raw_line);
+		if (line == '' || substr(line, 0, 1) == '#' || substr(line, 0, 1) == ';') continue;
+		if (match(line, /^\[Interface\]/i)) { sec = 'iface'; continue; }
+		if (match(line, /^\[Peer\]/i)) { sec = 'peer'; continue; }
+		let eq = index(line, '=');
+		if (eq < 1) continue;
+		let k = lc(trim(substr(line, 0, eq)));
+		let v = trim(substr(line, eq + 1));
+		if (sec == 'iface') iface[k] = v;
+		else if (sec == 'peer') peer[k] = v;
+	}
+	return { iface: iface, peer: peer };
+}
+
+function get_pbr_supported() {
+	let c = cursor();
+	let supp = c.get('pbr', 'config', 'supported_interface');
+	if (type(supp) == 'array') return supp;
+	if (type(supp) == 'string' && supp != '') return [supp];
+	return [];
+}
+
+function get_proxy_status() {
+	let awg_installed = !!stat('/usr/bin/awg');
+	let awg_link = cmd_out('ip -o -4 addr show dev awg0');
+	let awg_up = (trim(awg_link) != '');
+	let awg_ip = '';
+	let mip = match(awg_link, /inet\s+([0-9\.\/]+)/);
+	if (mip) awg_ip = mip[1];
+
+	let awg_endpoint = '';
+	let awg_handshake = 0;
+	let awg_rx = 0;
+	let awg_tx = 0;
+	if (awg_installed && awg_up) {
+		let dump = split(trim(cmd_out('awg show awg0 dump')), '\n');
+		if (length(dump) > 1) {
+			let cols = split(dump[1], '\t');
+			if (length(cols) >= 7) {
+				awg_endpoint = cols[2] || '';
+				awg_handshake = +cols[4] || 0;
+				awg_rx = +cols[5] || 0;
+				awg_tx = +cols[6] || 0;
+			}
+		}
+	}
+
+	let awg_store = read_json_file(AWG_PROFILES_FILE, { active_id: '', profiles: [] });
+	if (type(awg_store.profiles) != 'array') awg_store.profiles = [];
+	let awg_profiles = [];
+	for (let p in awg_store.profiles) {
+		let parsed = parse_awg_conf(p.conf || '');
+		push(awg_profiles, {
+			id: p.id,
+			name: p.name,
+			endpoint: parsed.peer.endpoint || '',
+			address: parsed.iface.address || ''
+		});
+	}
+
+	let sb_installed = !!stat('/usr/bin/sing-box');
+	let sb_ver = '';
+	if (sb_installed) {
+		let vout = trim(cmd_out('/usr/bin/sing-box version | head -n 1'));
+		sb_ver = vout;
+	}
+	let sb_running = (trim(cmd_out('pgrep -f "/usr/bin/sing-box"')) != '');
+	let sb_tun_up = (trim(cmd_out('ip link show tun0')) != '');
+	let sb_store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	if (type(sb_store.subscriptions) != 'array') sb_store.subscriptions = [];
+	if (type(sb_store.proxies) != 'array') sb_store.proxies = [];
+
+	let supp = get_pbr_supported();
+	let awg_bound = ('awg0' in supp);
+	let sb_bound = ('singbox' in supp || 'tun0' in supp);
+
+	return {
+		awg: {
+			installed: awg_installed,
+			up: awg_up,
+			ip: awg_ip,
+			endpoint: awg_endpoint,
+			handshake: awg_handshake,
+			rx: awg_rx,
+			tx: awg_tx,
+			active_id: awg_store.active_id || '',
+			profiles: awg_profiles,
+			pbr_bound: awg_bound
+		},
+		singbox: {
+			installed: sb_installed,
+			version: sb_ver,
+			running: sb_running,
+			tun_up: sb_tun_up,
+			active_id: sb_store.active_id || '',
+			subscriptions: sb_store.subscriptions,
+			proxies: sb_store.proxies,
+			pbr_bound: sb_bound
+		}
+	};
+}
+
+function run_bg_job(script_body) {
+	let st = trim(readfile(JOB_STATE) || '');
+	if (st == 'running') return { ok: false, error: 'Уже выполняется другая задача' };
+	writefile(JOB_STATE, 'running');
+	writefile(JOB_LOG, 'Запуск задачи...\n');
+	let runner = '/tmp/pbr-proxy-job.sh';
+	let full = '#!/bin/sh\n' +
+		'exec >' + JOB_LOG + ' 2>&1\n' +
+		script_body + '\n' +
+		'RC=$?\n' +
+		'if [ "$RC" -eq 0 ]; then echo done >' + JOB_STATE + '; else echo error >' + JOB_STATE + '; fi\n';
+	writefile(runner, full);
+	system('chmod +x ' + runner + ' && ' + runner + ' </dev/null >/dev/null 2>&1 &');
+	return { ok: true };
+}
+
+function start_proxy_install(target, variant) {
+	if (target == 'awg') {
+		let sh =
+			'echo "=== Установка AmneziaWG (2Grey/awg-openwrt) ==="\n' +
+			'if command -v apk >/dev/null 2>&1; then\n' +
+			'  apk update || true\n' +
+			'  if apk add kmod-amneziawg amneziawg-tools luci-proto-amneziawg; then\n' +
+			'    echo "Установлено через apk."\n' +
+			'    exit 0\n' +
+			'  fi\n' +
+			'fi\n' +
+			'echo "Пробуем скрипт из 2Grey/awg-openwrt..."\n' +
+			'URL="https://raw.githubusercontent.com/2Grey/awg-openwrt/main/amneziawg-install.sh"\n' +
+			'if curl -fsSL "$URL" -o /tmp/awg-install.sh || wget -qO /tmp/awg-install.sh "$URL"; then\n' +
+			'  sh /tmp/awg-install.sh\n' +
+			'else\n' +
+			'  echo "Не удалось скачать установщик с GitHub."\n' +
+			'  exit 1\n' +
+			'fi\n';
+		return run_bg_job(sh);
+	}
+	if (target == 'sing-box') {
+		let v = variant || 'standard';
+		let sh = 'echo "=== Установка sing-box (' + v + ') ==="\n';
+		if (v == 'compressed') {
+			sh +=
+				'if command -v apk >/dev/null 2>&1; then\n' +
+				'  apk update && apk add kmod-tun ca-bundle sing-box-tiny\n' +
+				'else\n' +
+				'  opkg update && opkg install kmod-tun ca-bundle sing-box-tiny\n' +
+				'fi\n';
+		} else if (v == 'extended') {
+			sh +=
+				'if command -v apk >/dev/null 2>&1; then\n' +
+				'  apk update && apk add kmod-tun ca-bundle curl tar gzip\n' +
+				'else\n' +
+				'  opkg update && opkg install kmod-tun ca-bundle curl tar gzip\n' +
+				'fi\n' +
+				'ARCH=$(uname -m)\n' +
+				'case "$ARCH" in\n' +
+				'  aarch64) SB_ARCH="arm64" ;;\n' +
+				'  x86_64) SB_ARCH="amd64" ;;\n' +
+				'  armv7*) SB_ARCH="armv7" ;;\n' +
+				'  *) SB_ARCH="arm64" ;;\n' +
+				'esac\n' +
+				'echo "Архитектура: $ARCH ($SB_ARCH). Получаем последний релиз SagerNet/sing-box..."\n' +
+				'DL_URL=$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest | grep -oE "https://[^\"]+linux-${SB_ARCH}\\.tar\\.gz" | head -n 1)\n' +
+				'if [ -n "$DL_URL" ]; then\n' +
+				'  echo "Скачивание: $DL_URL"\n' +
+				'  curl -fsSL "$DL_URL" -o /tmp/sb.tar.gz && tar -xzf /tmp/sb.tar.gz -C /tmp\n' +
+				'  BIN=$(find /tmp/sing-box-* -name sing-box -type f | head -n 1)\n' +
+				'  if [ -n "$BIN" ]; then\n' +
+				'    mv -f "$BIN" /usr/bin/sing-box && chmod +x /usr/bin/sing-box\n' +
+				'    rm -rf /tmp/sb.tar.gz /tmp/sing-box-*\n' +
+				'    /usr/bin/sing-box version\n' +
+				'    exit 0\n' +
+				'  fi\n' +
+				'fi\n' +
+				'echo "Fallback на пакет из репозитория OpenWrt..."\n' +
+				'apk add sing-box || opkg install sing-box\n';
+		} else {
+			sh +=
+				'if command -v apk >/dev/null 2>&1; then\n' +
+				'  apk update && apk add kmod-tun ca-bundle sing-box\n' +
+				'else\n' +
+				'  opkg update && opkg install kmod-tun ca-bundle sing-box\n' +
+				'fi\n';
+		}
+		return run_bg_job(sh);
+	}
+	return { ok: false, error: 'Неизвестный плагин' };
+}
+
+function start_proxy_uninstall(target) {
+	if (target == 'awg') {
+		let sh =
+			'echo "=== Удаление AmneziaWG ==="\n' +
+			'ifdown awg0 2>/dev/null || true\n' +
+			'if command -v apk >/dev/null 2>&1; then\n' +
+			'  apk del luci-proto-amneziawg luci-i18n-amneziawg-ru amneziawg-tools kmod-amneziawg || true\n' +
+			'else\n' +
+			'  opkg remove luci-proto-amneziawg luci-i18n-amneziawg-ru amneziawg-tools kmod-amneziawg || true\n' +
+			'fi\n' +
+			'echo "Готово."\n';
+		return run_bg_job(sh);
+	}
+	if (target == 'sing-box') {
+		let sh =
+			'echo "=== Удаление sing-box ==="\n' +
+			'/etc/init.d/sing-box stop 2>/dev/null || true\n' +
+			'killall sing-box 2>/dev/null || true\n' +
+			'if command -v apk >/dev/null 2>&1; then\n' +
+			'  apk del sing-box sing-box-tiny || true\n' +
+			'else\n' +
+			'  opkg remove sing-box sing-box-tiny || true\n' +
+			'fi\n' +
+			'rm -f /usr/bin/sing-box\n' +
+			'echo "Готово."\n';
+		return run_bg_job(sh);
+	}
+	return { ok: false, error: 'Неизвестный плагин' };
+}
+
+function awg_control(action) {
+	if (action == 'up') system('ifup awg0 >/dev/null 2>&1 &');
+	else if (action == 'down') system('ifdown awg0 >/dev/null 2>&1 &');
+	else if (action == 'restart') system('(ifdown awg0; sleep 1; ifup awg0) >/dev/null 2>&1 &');
+	else return { ok: false, error: 'Неизвестное действие' };
+	return { ok: true };
+}
+
+function awg_save_profile(args) {
+	let name = trim(args.name || '');
+	let conf = trim(args.conf || '');
+	if (name == '' || conf == '') return { ok: false, error: 'Укажите название и текст конфига' };
+	let store = read_json_file(AWG_PROFILES_FILE, { active_id: '', profiles: [] });
+	if (type(store.profiles) != 'array') store.profiles = [];
+	let id = args.id && args.id != '' ? args.id : gen_id();
+	let updated = false;
+	for (let p in store.profiles) {
+		if (p.id == id) {
+			p.name = name;
+			p.conf = conf;
+			updated = true;
+			break;
+		}
+	}
+	if (!updated) push(store.profiles, { id: id, name: name, conf: conf });
+	write_json_file(AWG_PROFILES_FILE, store);
+	return { ok: true, id: id };
+}
+
+function awg_delete_profile(id) {
+	let store = read_json_file(AWG_PROFILES_FILE, { active_id: '', profiles: [] });
+	let out = [];
+	for (let p in (store.profiles || [])) {
+		if (p.id != id) push(out, p);
+	}
+	store.profiles = out;
+	if (store.active_id == id) store.active_id = '';
+	write_json_file(AWG_PROFILES_FILE, store);
+	return { ok: true };
+}
+
+function awg_activate_profile(id) {
+	let store = read_json_file(AWG_PROFILES_FILE, { active_id: '', profiles: [] });
+	let prof = null;
+	for (let p in (store.profiles || [])) {
+		if (p.id == id) { prof = p; break; }
+	}
+	if (!prof) return { ok: false, error: 'Профиль не найден' };
+
+	let parsed = parse_awg_conf(prof.conf);
+	let iff = parsed.iface;
+	let pr = parsed.peer;
+	if (!iff.privatekey || !pr.publickey) return { ok: false, error: 'В конфиге нет PrivateKey или PublicKey' };
+
+	let c = cursor();
+	c.set('network', 'awg0', 'interface');
+	c.set('network', 'awg0', 'proto', 'amneziawg');
+	c.set('network', 'awg0', 'defaultroute', '0');
+	c.set('network', 'awg0', 'peerdns', '0');
+	c.set('network', 'awg0', 'private_key', iff.privatekey);
+	if (iff.address) {
+		let addrs = [];
+		for (let a in split(iff.address, ',')) {
+			let t = trim(a);
+			if (t != '') push(addrs, t);
+		}
+		c.set('network', 'awg0', 'addresses', addrs);
+	}
+	if (iff.mtu) c.set('network', 'awg0', 'mtu', iff.mtu);
+	else c.delete('network', 'awg0', 'mtu');
+	let awg_opts = ['jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5'];
+	for (let k in awg_opts) {
+		if (iff[k]) c.set('network', 'awg0', 'awg_' + k, iff[k]);
+		else c.delete('network', 'awg0', 'awg_' + k);
+	}
+	let awg3_map = {
+		headerprotectionkey: 'awg_header_protection_key',
+		contentpaddingaddition: 'awg_content_padding_addition',
+		rekeyaftertime: 'awg_rekey_after_time',
+		rekeytimeout: 'awg_rekey_timeout',
+		rejectaftertime: 'awg_reject_after_time',
+		keepalivetimeout: 'awg_keepalive_timeout',
+		maxhandshakeattempts: 'awg_max_handshake_attempts'
+	};
+	for (let k, uci_k in awg3_map) {
+		if (iff[k]) c.set('network', 'awg0', uci_k, iff[k]);
+		else c.delete('network', 'awg0', uci_k);
+	}
+
+	let old_peers = [];
+	c.foreach('network', 'amneziawg_awg0', function(s) { push(old_peers, s['.name']); });
+	for (let i = length(old_peers) - 1; i >= 0; i--) c.delete('network', old_peers[i]);
+
+	let psec = c.add('network', 'amneziawg_awg0');
+	c.set('network', psec, 'description', prof.name);
+	c.set('network', psec, 'public_key', pr.publickey);
+	c.set('network', psec, 'route_allowed_ips', '0');
+	if (pr.presharedkey) c.set('network', psec, 'preshared_key', pr.presharedkey);
+	let allowed = [];
+	for (let a in split(pr.allowedips || '0.0.0.0/0', ',')) {
+		let t = trim(a);
+		if (t != '') push(allowed, t);
+	}
+	c.set('network', psec, 'allowed_ips', allowed);
+	c.set('network', psec, 'persistent_keepalive', pr.persistentkeepalive || '25');
+	if (pr.endpoint) {
+		let me = match(pr.endpoint, /^\[?([^\]]+)\]?:([0-9]+)$/);
+		if (me) {
+			c.set('network', psec, 'endpoint_host', me[1]);
+			c.set('network', psec, 'endpoint_port', me[2]);
+		}
+	}
+	c.commit('network');
+
+	store.active_id = id;
+	write_json_file(AWG_PROFILES_FILE, store);
+	system('(ifdown awg0; sleep 1; ifup awg0; sleep 2; /etc/init.d/pbr reload) >/dev/null 2>&1 &');
+	return { ok: true };
+}
+
+function url_decode(s) {
+	if (!s) return '';
+	return replace(s, /%([0-9A-Fa-f]{2})/g, function(m, h) {
+		return chr(hex(h));
+	});
+}
+
+function parse_query(qs) {
+	let out = {};
+	for (let pair in split(qs || '', '&')) {
+		let eq = index(pair, '=');
+		if (eq > 0) {
+			out[url_decode(substr(pair, 0, eq))] = url_decode(substr(pair, eq + 1));
+		}
+	}
+	return out;
+}
+
+function parse_proxy_uri(uri, fallback_name) {
+	let u = trim(uri || '');
+	if (u == '') return null;
+	let hash_i = index(u, '#');
+	let tag = fallback_name || '';
+	if (hash_i >= 0) {
+		tag = url_decode(substr(u, hash_i + 1)) || tag;
+		u = substr(u, 0, hash_i);
+	}
+
+	if (substr(u, 0, 8) == 'vless://') {
+		let rest = substr(u, 8);
+		let q_i = index(rest, '?');
+		let main_part = q_i >= 0 ? substr(rest, 0, q_i) : rest;
+		let q = q_i >= 0 ? parse_query(substr(rest, q_i + 1)) : {};
+		let m = match(main_part, /^([^@]+)@([^:\/]+):([0-9]+)/);
+		if (!m) return null;
+		return { type: 'vless', name: tag || m[2], server: m[2], port: +m[3], uuid: m[1], params: q, uri: trim(uri) };
+	}
+	if (substr(u, 0, 9) == 'trojan://') {
+		let rest = substr(u, 9);
+		let q_i = index(rest, '?');
+		let main_part = q_i >= 0 ? substr(rest, 0, q_i) : rest;
+		let q = q_i >= 0 ? parse_query(substr(rest, q_i + 1)) : {};
+		let m = match(main_part, /^([^@]+)@([^:\/]+):([0-9]+)/);
+		if (!m) return null;
+		return { type: 'trojan', name: tag || m[2], server: m[2], port: +m[3], password: url_decode(m[1]), params: q, uri: trim(uri) };
+	}
+	if (substr(u, 0, 12) == 'hysteria2://' || substr(u, 0, 6) == 'hy2://') {
+		let rest = substr(u, 0, 6) == 'hy2://' ? substr(u, 6) : substr(u, 12);
+		let q_i = index(rest, '?');
+		let main_part = q_i >= 0 ? substr(rest, 0, q_i) : rest;
+		let q = q_i >= 0 ? parse_query(substr(rest, q_i + 1)) : {};
+		let m = match(main_part, /^([^@]+)@([^:\/]+):([0-9]+)/);
+		if (!m) return null;
+		return { type: 'hysteria2', name: tag || m[2], server: m[2], port: +m[3], password: url_decode(m[1]), params: q, uri: trim(uri) };
+	}
+	if (substr(u, 0, 5) == 'ss://') {
+		let rest = substr(u, 5);
+		let at = index(rest, '@');
+		let method = '', pass = '', host = '', port = 0;
+		if (at > 0) {
+			let up = substr(rest, 0, at);
+			let hp = substr(rest, at + 1);
+			let dec = b64dec(up) || up;
+			let c = index(dec, ':');
+			if (c > 0) { method = substr(dec, 0, c); pass = substr(dec, c + 1); }
+			let m = match(hp, /^([^:\/]+):([0-9]+)/);
+			if (m) { host = m[1]; port = +m[2]; }
+		}
+		if (host == '' || port == 0) return null;
+		return { type: 'shadowsocks', name: tag || host, server: host, port: port, method: method, password: pass, uri: trim(uri) };
+	}
+	if (substr(u, 0, 8) == 'vmess://') {
+		let dec = b64dec(substr(u, 8));
+		if (!dec) return null;
+		try {
+			let j = json(dec);
+			if (!j || !j.add || !j.port) return null;
+			return { type: 'vmess', name: tag || j.ps || j.add, server: j.add, port: +j.port, uuid: j.id, raw: j, uri: trim(uri) };
+		} catch (e) { return null; }
+	}
+	return null;
+}
+
+function build_sb_outbound(p) {
+	if (p.type == 'vless') {
+		let q = p.params || {};
+		let ob = { type: 'vless', tag: 'proxy', server: p.server, server_port: p.port, uuid: p.uuid };
+		if (q.flow) ob.flow = q.flow;
+		if (q.security == 'tls' || q.security == 'reality') {
+			ob.tls = { enabled: true, server_name: q.sni || p.server };
+			if (q.fp) ob.tls.utls = { enabled: true, fingerprint: q.fp };
+			if (q.security == 'reality') {
+				ob.tls.reality = { enabled: true, public_key: q.pbk || '', short_id: q.sid || '' };
+			}
+		}
+		if (q.type == 'ws') {
+			ob.transport = { type: 'ws', path: q.path || '/' };
+			if (q.host) ob.transport.headers = { Host: q.host };
+		} else if (q.type == 'grpc') {
+			ob.transport = { type: 'grpc', service_name: q.serviceName || '' };
+		}
+		return ob;
+	}
+	if (p.type == 'trojan') {
+		let q = p.params || {};
+		let ob = { type: 'trojan', tag: 'proxy', server: p.server, server_port: p.port, password: p.password, tls: { enabled: true, server_name: q.sni || p.server } };
+		if (q.fp) ob.tls.utls = { enabled: true, fingerprint: q.fp };
+		return ob;
+	}
+	if (p.type == 'hysteria2') {
+		let q = p.params || {};
+		return {
+			type: 'hysteria2', tag: 'proxy', server: p.server, server_port: p.port, password: p.password,
+			tls: { enabled: true, server_name: q.sni || p.server, insecure: (q.insecure == '1') }
+		};
+	}
+	if (p.type == 'shadowsocks') {
+		return { type: 'shadowsocks', tag: 'proxy', server: p.server, server_port: p.port, method: p.method, password: p.password };
+	}
+	if (p.type == 'vmess') {
+		let j = p.raw || {};
+		let ob = { type: 'vmess', tag: 'proxy', server: p.server, server_port: p.port, uuid: p.uuid, security: j.scy || 'auto' };
+		if (j.tls == 'tls') ob.tls = { enabled: true, server_name: j.sni || j.host || p.server };
+		if (j.net == 'ws') ob.transport = { type: 'ws', path: j.path || '/' };
+		return ob;
+	}
+	return null;
+}
+
+function ensure_sb_init() {
+	if (stat('/etc/init.d/sing-box')) return;
+	let init =
+		'#!/bin/sh /etc/rc.common\n' +
+		'START=95\nUSE_PROCD=1\n' +
+		'start_service() {\n' +
+		'  procd_open_instance\n' +
+		'  procd_set_param command /usr/bin/sing-box run -c /etc/sing-box/config.json\n' +
+		'  procd_set_param respawn\n' +
+		'  procd_close_instance\n' +
+		'}\n';
+	writefile('/etc/init.d/sing-box', init);
+	system('chmod +x /etc/init.d/sing-box');
+}
+
+function singbox_control(action) {
+	ensure_sb_init();
+	if (action == 'start') system('/etc/init.d/sing-box start >/dev/null 2>&1 &');
+	else if (action == 'stop') system('/etc/init.d/sing-box stop >/dev/null 2>&1 &');
+	else if (action == 'restart') system('/etc/init.d/sing-box restart >/dev/null 2>&1 &');
+	else return { ok: false, error: 'Неизвестное действие' };
+	return { ok: true };
+}
+
+function singbox_add_link(args) {
+	let raw = trim(args.uri || '');
+	if (raw == '') return { ok: false, error: 'Вставьте ссылку прокси' };
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	if (type(store.proxies) != 'array') store.proxies = [];
+	let added = 0;
+	for (let line in split(raw, '\n')) {
+		let p = parse_proxy_uri(line, args.name || '');
+		if (p) {
+			p.id = gen_id();
+			p.sub_id = '';
+			push(store.proxies, p);
+			added++;
+		}
+	}
+	if (added == 0) return { ok: false, error: 'Не удалось распознать ссылку (поддерживаются vless, vmess, trojan, ss, hy2)' };
+	write_json_file(SB_STATE_FILE, store);
+	return { ok: true, added: added };
+}
+
+function singbox_delete_proxy(id) {
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	let out = [];
+	for (let p in (store.proxies || [])) {
+		if (p.id != id) push(out, p);
+	}
+	store.proxies = out;
+	if (store.active_id == id) store.active_id = '';
+	write_json_file(SB_STATE_FILE, store);
+	return { ok: true };
+}
+
+function singbox_activate(id) {
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	let target = null;
+	for (let p in (store.proxies || [])) {
+		if (p.id == id) { target = p; break; }
+	}
+	if (!target) return { ok: false, error: 'Прокси не найден' };
+	let ob = build_sb_outbound(target);
+	if (!ob) return { ok: false, error: 'Неподдерживаемый тип прокси' };
+
+	let cfg = {
+		log: { level: 'warn' },
+		inbounds: [{
+			type: 'tun',
+			tag: 'tun-in',
+			interface_name: 'tun0',
+			address: ['172.19.0.1/30'],
+			auto_route: false,
+			stack: 'system'
+		}],
+		outbounds: [ob, { type: 'direct', tag: 'direct' }],
+		route: { final: 'proxy', auto_detect_interface: true }
+	};
+	mkdir('/etc/sing-box');
+	writefile(SB_CONFIG_FILE, sprintf('%.2J\n', cfg));
+	ensure_sb_init();
+	store.active_id = id;
+	write_json_file(SB_STATE_FILE, store);
+	system('/etc/init.d/sing-box restart >/dev/null 2>&1 &');
+	return { ok: true };
+}
+
+function fetch_sub_proxies(url, sub_id) {
+	let raw = cmd_out('curl -fsSL --max-time 15 ' + sh_quote(url));
+	if (trim(raw) == '') return { ok: false, error: 'Не удалось загрузить подписку' };
+	let text = raw;
+	if (index(raw, '://') < 0) {
+		let dec = b64dec(replace(trim(raw), /\s+/g, ''));
+		if (dec && index(dec, '://') >= 0) text = dec;
+	}
+	let list = [];
+	for (let line in split(text, '\n')) {
+		let p = parse_proxy_uri(line, '');
+		if (p) {
+			p.id = gen_id();
+			p.sub_id = sub_id;
+			push(list, p);
+		}
+	}
+	return { ok: true, list: list };
+}
+
+function singbox_add_sub(args) {
+	let url = trim(args.url || '');
+	let name = trim(args.name || 'Подписка');
+	if (url == '') return { ok: false, error: 'Укажите URL подписки' };
+	let sub_id = gen_id();
+	let res = fetch_sub_proxies(url, sub_id);
+	if (!res.ok) return res;
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	if (type(store.subscriptions) != 'array') store.subscriptions = [];
+	if (type(store.proxies) != 'array') store.proxies = [];
+	push(store.subscriptions, { id: sub_id, name: name, url: url, updated_at: time(), count: length(res.list) });
+	for (let p in res.list) push(store.proxies, p);
+	write_json_file(SB_STATE_FILE, store);
+	return { ok: true, id: sub_id, count: length(res.list) };
+}
+
+function singbox_refresh_sub(id) {
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	let sub = null;
+	for (let s in (store.subscriptions || [])) {
+		if (s.id == id) { sub = s; break; }
+	}
+	if (!sub) return { ok: false, error: 'Подписка не найдена' };
+	let res = fetch_sub_proxies(sub.url, id);
+	if (!res.ok) return res;
+	let kept = [];
+	for (let p in (store.proxies || [])) {
+		if (p.sub_id != id) push(kept, p);
+	}
+	for (let p in res.list) push(kept, p);
+	store.proxies = kept;
+	sub.updated_at = time();
+	sub.count = length(res.list);
+	write_json_file(SB_STATE_FILE, store);
+	return { ok: true, count: length(res.list) };
+}
+
+function singbox_delete_sub(id) {
+	let store = read_json_file(SB_STATE_FILE, { active_id: '', subscriptions: [], proxies: [] });
+	let subs = [];
+	for (let s in (store.subscriptions || [])) if (s.id != id) push(subs, s);
+	let prox = [];
+	for (let p in (store.proxies || [])) if (p.sub_id != id) push(prox, p);
+	store.subscriptions = subs;
+	store.proxies = prox;
+	write_json_file(SB_STATE_FILE, store);
+	return { ok: true };
+}
+
+function pbr_bind_proxy(iface, enabled) {
+	let c = cursor();
+	let target = (iface == 'singbox' || iface == 'tun0') ? 'singbox' : 'awg0';
+	if (target == 'singbox' && enabled) {
+		c.set('network', 'singbox', 'interface');
+		c.set('network', 'singbox', 'proto', 'none');
+		c.set('network', 'singbox', 'device', 'tun0');
+		c.commit('network');
+		system('ifup singbox >/dev/null 2>&1');
+	}
+	let supp = get_pbr_supported();
+	let next = [];
+	for (let s in supp) {
+		if (s != target) push(next, s);
+	}
+	if (enabled) push(next, target);
+	c.set('pbr', 'config', 'supported_interface', next);
+	c.commit('pbr');
+	system('/etc/init.d/pbr restart >/dev/null 2>&1 &');
+	return { ok: true, interfaces: next };
 }
 
 let methods = {
@@ -364,13 +1058,110 @@ let methods = {
 	},
 	clear_log: {
 		call: function() {
-			writefile(LOG_FILE, '');
+			system(': > ' + LOG_FILE + ' && chmod 666 ' + LOG_FILE);
 			return { ok: true };
 		}
 	},
 	get_recent_queries: {
 		call: function() {
 			return get_recent_queries();
+		}
+	},
+	get_proxy_status: {
+		call: function() {
+			return get_proxy_status();
+		}
+	},
+	proxy_job_status: {
+		call: function() {
+			let st = trim(readfile(JOB_STATE) || 'idle');
+			let log = readfile(JOB_LOG) || '';
+			if (length(log) > 16000) log = substr(log, length(log) - 16000);
+			return { running: (st == 'running'), state: st, log: log };
+		}
+	},
+	proxy_install: {
+		args: { target: '', variant: '' },
+		call: function(req) {
+			return start_proxy_install(req.args ? req.args.target : '', req.args ? req.args.variant : 'standard');
+		}
+	},
+	proxy_uninstall: {
+		args: { target: '' },
+		call: function(req) {
+			return start_proxy_uninstall(req.args ? req.args.target : '');
+		}
+	},
+	awg_control: {
+		args: { action: '' },
+		call: function(req) {
+			return awg_control(req.args ? req.args.action : '');
+		}
+	},
+	awg_save_profile: {
+		args: { id: '', name: '', conf: '' },
+		call: function(req) {
+			return awg_save_profile(req.args || {});
+		}
+	},
+	awg_delete_profile: {
+		args: { id: '' },
+		call: function(req) {
+			return awg_delete_profile(req.args ? req.args.id : '');
+		}
+	},
+	awg_activate_profile: {
+		args: { id: '' },
+		call: function(req) {
+			return awg_activate_profile(req.args ? req.args.id : '');
+		}
+	},
+	singbox_control: {
+		args: { action: '' },
+		call: function(req) {
+			return singbox_control(req.args ? req.args.action : '');
+		}
+	},
+	singbox_add_link: {
+		args: { uri: '', name: '' },
+		call: function(req) {
+			return singbox_add_link(req.args || {});
+		}
+	},
+	singbox_delete_proxy: {
+		args: { id: '' },
+		call: function(req) {
+			return singbox_delete_proxy(req.args ? req.args.id : '');
+		}
+	},
+	singbox_activate: {
+		args: { id: '' },
+		call: function(req) {
+			return singbox_activate(req.args ? req.args.id : '');
+		}
+	},
+	singbox_add_sub: {
+		args: { name: '', url: '' },
+		call: function(req) {
+			return singbox_add_sub(req.args || {});
+		}
+	},
+	singbox_refresh_sub: {
+		args: { id: '' },
+		call: function(req) {
+			return singbox_refresh_sub(req.args ? req.args.id : '');
+		}
+	},
+	singbox_delete_sub: {
+		args: { id: '' },
+		call: function(req) {
+			return singbox_delete_sub(req.args ? req.args.id : '');
+		}
+	},
+	pbr_bind_proxy: {
+		args: { iface: '', enabled: true },
+		call: function(req) {
+			return pbr_bind_proxy(req.args ? req.args.iface : '', !!(req.args && req.args.enabled));
 		}
 	}
 };

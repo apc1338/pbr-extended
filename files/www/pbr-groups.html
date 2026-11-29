@@ -1,0 +1,3298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PBR Extended — Маршрутизация и прокси</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg-rail: #0e0e10;
+  --bg-page: #131315;
+  --bg-card: #1a1a1d;
+  --bg-raised: #242428;
+  --bg-hover: #2c2c31;
+  --hairline: rgba(240, 240, 242, 0.09);
+  --hairline-strong: rgba(240, 240, 242, 0.16);
+  --text-primary: #f0f0f2;
+  --text-secondary: #a8a8b0;
+  --text-muted: #7e7e86;
+  --accent: #2dd4bf;
+  --accent-dim: rgba(45, 212, 191, 0.13);
+  --accent-text: #0e0e10;
+  --positive: #4cc38a;
+  --positive-dim: rgba(76, 195, 138, 0.14);
+  --negative: #e5484d;
+  --negative-dim: rgba(229, 72, 77, 0.14);
+  --warning: #e5a93c;
+  --warning-dim: rgba(229, 169, 60, 0.14);
+  --radius-panel: 16px;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-tag: 6px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(240, 240, 242, 0.16) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(240, 240, 242, 0.16); border-radius: 3px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(240, 240, 242, 0.28); }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100%;
+  overflow-x: clip;
+}
+
+button, input, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layout shell */
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  background: var(--bg-rail);
+  border-right: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 16px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 20px;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-tag);
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline-strong);
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-name {
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.brand-host {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.nav-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  padding: 16px 8px 8px;
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+  width: 100%;
+  text-align: left;
+}
+
+.nav-item:hover {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.nav-item.active {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.nav-item .icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.nav-item.active .icon {
+  color: var(--accent);
+}
+
+.nav-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Main area */
+.main-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  height: 60px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--bg-page);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page-title {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-tag);
+  background: var(--warning-dim);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.dirty-pill.hidden { display: none; }
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.content {
+  padding: 24px 28px 48px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Buttons */
+.btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline);
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease);
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--hairline-strong);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--text-primary);
+  color: var(--bg-page);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: transparent;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: #5eead4;
+  border-color: transparent;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  border-color: transparent;
+}
+
+.btn-danger {
+  color: var(--negative);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--negative-dim);
+  border-color: rgba(229, 72, 77, 0.25);
+}
+
+.btn-sm {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+/* Inputs & Selects */
+.input, .select {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  color: var(--text-primary);
+  font-size: 13px;
+  transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+
+.input:hover, .select:hover {
+  border-color: var(--hairline-strong);
+}
+
+.input:focus, .select:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-raised);
+}
+
+.input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 200px;
+  max-width: 340px;
+}
+
+.search-wrap .search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-wrap .input {
+  width: 100%;
+  padding-left: 36px;
+  padding-right: 36px;
+}
+
+.kbd {
+  position: absolute;
+  right: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* Stat strip */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.stat-label {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.stat-value {
+  font-size: 26px;
+  line-height: 30px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Status dot */
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+
+.dot-positive { background: var(--positive); }
+.dot-accent { background: var(--accent); }
+.dot-warning { background: var(--warning); }
+.dot-negative { background: var(--negative); }
+
+/* Toolbar */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+/* Switch */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.switch-track {
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline-strong);
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+  cursor: pointer;
+  position: relative;
+}
+
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: transform 150ms var(--ease), background-color 150ms var(--ease);
+}
+
+.switch input:checked + .switch-track {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(16px);
+  background: var(--accent);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Check label */
+.check-pill {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 150ms var(--ease), color 150ms var(--ease);
+}
+
+.check-pill:hover {
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.check-pill input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* Panel & Table */
+.panel {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.data-table th {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-muted);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: middle;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 4px;
+  opacity: 0.65;
+  transition: opacity 150ms var(--ease), color 150ms var(--ease);
+}
+
+.data-table tr:hover .drag-handle { opacity: 1; color: var(--text-secondary); }
+.drag-handle:active { cursor: grabbing; }
+
+.data-table tr.dragging { opacity: 0.45; }
+.data-table tr.drag-over td { border-top: 2px solid var(--accent); }
+
+.expand-row td {
+  padding: 0 !important;
+  background: var(--bg-page);
+}
+
+.expand-box {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.match-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  margin-left: 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.monitor-table {
+  table-layout: fixed;
+}
+
+.monitor-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitor-table .route-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-table tbody tr {
+  transition: background-color 120ms var(--ease);
+}
+
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.group-name-btn {
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  padding: 0;
+  transition: color 150ms var(--ease);
+}
+
+.group-name-btn:hover {
+  color: var(--accent);
+}
+
+.group-disabled .group-name-btn {
+  color: var(--text-muted);
+}
+
+.route-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-tag);
+  font-size: 12px;
+  line-height: 16px;
+  font-family: var(--font-mono);
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  border: 1px solid var(--hairline);
+}
+
+.route-tag.pbr {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: rgba(45, 212, 191, 0.25);
+}
+
+.iface-select {
+  height: 32px;
+  padding: 0 8px;
+  min-width: 104px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.empty-state {
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Mobile cards (hidden on desktop) */
+.mobile-cards {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-card {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.m-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* Mobile header & bottom nav */
+.mobile-header {
+  display: none;
+}
+
+.mobile-tabs {
+  display: none;
+}
+
+/* Modal / Drawer */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 50;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease);
+}
+
+.modal-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.modal {
+  width: 100%;
+  max-width: 720px;
+  max-height: calc(100vh - 48px);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: translateY(8px);
+  transition: transform 220ms var(--ease);
+}
+
+.modal-backdrop.open .modal {
+  transform: translateY(0);
+}
+
+.modal-sm {
+  max-width: 420px;
+}
+
+.modal-header {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-title {
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 500;
+  margin: 0;
+}
+
+.modal-body {
+  padding: 20px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-footer {
+  padding: 16px 24px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--bg-rail);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.segmented {
+  display: inline-flex;
+  background: var(--bg-rail);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+
+.seg-btn.active {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.item-list-box {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-page);
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  min-height: 40px;
+}
+
+.item-row:last-child {
+  border-bottom: none;
+}
+
+.item-row input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.item-val {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-val.off {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Toast */
+.toast-host {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+  max-width: 380px;
+}
+
+.toast {
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  padding: 12px 16px;
+  font-size: 13px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Proxy section */
+.proxy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.proxy-card {
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.proxy-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.proxy-title {
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 500;
+  margin: 0 0 4px 0;
+}
+
+.proxy-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.proxy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.proxy-divider {
+  height: 1px;
+  background: var(--hairline);
+}
+
+.proxy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.proxy-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-page);
+  border: 1px solid var(--hairline);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.proxy-item.active {
+  border-color: rgba(45, 212, 191, 0.4);
+  background: rgba(45, 212, 191, 0.05);
+}
+
+.proxy-item-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.proxy-item-name {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proxy-item-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.job-log {
+  background: var(--bg-rail);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.job-log pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 160px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-page);
+  border: 1px solid var(--hairline);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  resize: vertical;
+}
+
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+@media (max-width: 1100px) {
+  .proxy-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.proxy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.proxy-actions .btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 959px) {
+  .proxy-card {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .proxy-actions .btn {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .proxy-item {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .proxy-item-info {
+    flex: 1 1 160px;
+  }
+
+  .proxy-item .row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* Responsive */
+@media (max-width: 959px) {
+  .sidebar { display: none; }
+  .topbar { display: none; }
+
+  .mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--hairline);
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+
+  .mobile-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 16px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .mobile-tabs .nav-item {
+    justify-content: center;
+    height: 40px;
+    flex: 1;
+  }
+
+  .content {
+    padding: 16px 16px 88px;
+    gap: 16px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .stat-card {
+    padding: 16px;
+  }
+
+  .stat-value {
+    font-size: 24px;
+    line-height: 28px;
+  }
+
+  .stat-value-text {
+    font-size: 16px !important;
+    line-height: 28px !important;
+  }
+
+  .search-wrap {
+    max-width: none;
+    width: 100%;
+    flex-basis: 100%;
+  }
+
+  .kbd { display: none; }
+
+  .btn {
+    height: 40px;
+  }
+
+  .input, .select, .check-pill {
+    height: 40px;
+  }
+
+  .panel.desktop-only {
+    display: none;
+  }
+
+  .mobile-cards {
+    display: flex;
+  }
+
+  .modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .modal {
+    max-height: 92vh;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .modal-sm {
+    max-width: none;
+  }
+
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .toast-host {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    max-width: none;
+  }
+}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Desktop Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/><path d="M18 15V9a3 3 0 0 0-3-3H9"/></svg>
+      </div>
+      <div class="brand-text">
+        <span class="brand-name">PBR Extended</span>
+        <span class="brand-host" id="sidebar-host">router</span>
+      </div>
+    </div>
+
+    <div class="nav-label">Разделы</div>
+    <nav class="nav-list">
+      <button class="nav-item active" data-tab="groups" type="button">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
+        <span>Группы правил</span>
+        <span class="nav-count" id="nav-count-groups">0</span>
+      </button>
+      <button class="nav-item" data-tab="monitor" type="button">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>Мониторинг DNS</span>
+        <span class="nav-count" id="nav-count-monitor">0</span>
+      </button>
+      <button class="nav-item" data-tab="proxy" type="button">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Прокси</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <a class="nav-item" id="luci-back-link" href="#">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        <span>Открыть в LuCI</span>
+      </a>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <!-- Mobile Header -->
+    <header class="mobile-header">
+      <div class="brand" style="padding: 0;">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/><path d="M18 15V9a3 3 0 0 0-3-3H9"/></svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">PBR Extended</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn btn-sm btn-ghost" id="luci-back-mobile" href="#" title="LuCI">LuCI</a>
+        <button class="btn btn-sm btn-primary" id="btn-apply-mobile" type="button">Применить</button>
+      </div>
+    </header>
+
+    <!-- Mobile Tabs -->
+    <div class="mobile-tabs">
+      <button class="nav-item active" data-tab="groups" type="button">Группы</button>
+      <button class="nav-item" data-tab="monitor" type="button">DNS</button>
+      <button class="nav-item" data-tab="proxy" type="button">Прокси</button>
+    </div>
+
+    <!-- Desktop Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="page-title" id="page-title">Группы правил</h1>
+        <span class="dirty-pill hidden" id="dirty-badge">
+          <span class="dot dot-warning"></span>
+          <span>Есть несохранённые изменения</span>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-primary" id="btn-apply-top" type="button">Сохранить и применить</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Groups Pane -->
+      <section id="pane-groups" style="display: flex; flex-direction: column; gap: 16px;">
+        <!-- Stats (Groups only) -->
+        <div class="stats-grid" aria-label="Сводка">
+          <div class="stat-card">
+            <span class="stat-label">Активных групп</span>
+            <span class="stat-value" id="stat-groups">0 / 0</span>
+            <span class="stat-meta">Policy-based routing</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Активных доменов</span>
+            <span class="stat-value" id="stat-domains">0</span>
+            <span class="stat-meta">nftset через dnsmasq</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Активных подсетей</span>
+            <span class="stat-value" id="stat-subnets">0</span>
+            <span class="stat-meta">IPv4 CIDR для awg0</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Конфигурация</span>
+            <span class="stat-value stat-value-text" id="stat-status" style="font-size: 20px; line-height: 30px;">Применена</span>
+            <span class="stat-meta" id="stat-status-meta"><span class="dot dot-positive"></span><span>Готово к работе</span></span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="search-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input class="input" id="groups-search" type="text" placeholder="Поиск по группе, домену или IP">
+            <span class="kbd">/</span>
+          </div>
+          <button class="btn" id="btn-new-group" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Добавить</span>
+          </button>
+          <button class="btn" id="btn-import" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Импорт</span>
+          </button>
+          <button class="btn" id="btn-export" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Экспорт</span>
+          </button>
+          <input id="file-import" type="file" accept=".json,.mtrickle" style="display: none;">
+        </div>
+
+        <div class="panel desktop-only">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 68px;">Порядок</th>
+                  <th style="width: 56px;">Вкл</th>
+                  <th>Группа</th>
+                  <th style="width: 120px;">Домены</th>
+                  <th style="width: 110px;">Подсети</th>
+                  <th style="width: 130px;">Интерфейс</th>
+                  <th style="width: 150px; text-align: right;">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="groups-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="mobile-cards" id="groups-cards"></div>
+      </section>
+
+      <!-- Monitor Pane -->
+      <section id="pane-monitor" style="display: none; flex-direction: column; gap: 16px;">
+        <div class="toolbar">
+          <button class="btn" id="btn-monitor-toggle" type="button">
+            <span class="dot" id="monitor-dot"></span>
+            <span id="monitor-toggle-label">Мониторинг: выкл</span>
+          </button>
+          <button class="btn" id="btn-monitor-refresh" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span>Обновить</span>
+          </button>
+          <button class="btn btn-danger" id="btn-monitor-clear" type="button">Очистить лог</button>
+          <div class="search-wrap" style="min-width: 230px;">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input class="input" id="monitor-search" type="text" placeholder="Фильтр: домен, IP, клиент">
+          </div>
+          <label class="check-pill">
+            <input type="checkbox" id="chk-only-direct">
+            <span>Только WAN</span>
+          </label>
+          <label class="check-pill">
+            <input type="checkbox" id="chk-auto-refresh">
+            <span>Авто 3 с</span>
+          </label>
+          <div class="toolbar-spacer"></div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 12px; color: var(--text-muted); white-space: nowrap;">Добавлять в:</span>
+            <select class="select" id="target-group-select" style="min-width: 150px;"></select>
+          </div>
+        </div>
+
+        <div class="panel desktop-only">
+          <div class="table-scroll">
+            <table class="data-table monitor-table">
+              <thead>
+                <tr>
+                  <th style="width: 80px;">Время</th>
+                  <th>Домен</th>
+                  <th style="width: 124px;">IP ответа</th>
+                  <th style="width: 124px;">Клиент</th>
+                  <th style="width: 150px;">Маршрут</th>
+                  <th style="width: 154px; text-align: right;">Добавить</th>
+                </tr>
+              </thead>
+              <tbody id="monitor-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="mobile-cards" id="monitor-cards"></div>
+      </section>
+
+      <!-- Proxy Pane -->
+      <section id="pane-proxy" style="display: none; flex-direction: column; gap: 16px;">
+        <div class="job-log" id="proxy-job-box" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+            <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500;">
+              <span class="dot dot-accent" id="proxy-job-dot"></span>
+              <span id="proxy-job-title">Выполнение задачи</span>
+            </span>
+            <button class="btn btn-sm btn-ghost" id="btn-job-close" type="button">Скрыть</button>
+          </div>
+          <pre id="proxy-job-log"></pre>
+        </div>
+
+        <div class="proxy-grid">
+          <!-- AmneziaWG Card -->
+          <div class="proxy-card">
+            <div class="proxy-card-head">
+              <div>
+                <h2 class="proxy-title">AmneziaWG (awg0)</h2>
+                <div class="proxy-sub">
+                  <span class="dot" id="awg-status-dot"></span>
+                  <span id="awg-status-text">Загрузка...</span>
+                </div>
+              </div>
+              <label class="check-pill" style="height: 32px; font-size: 12px;" title="Добавить awg0 в PBR">
+                <input type="checkbox" id="chk-pbr-awg">
+                <span>PBR</span>
+              </label>
+            </div>
+
+            <div class="proxy-sub mono" id="awg-meta-line"></div>
+
+            <div class="proxy-actions">
+              <button class="btn" id="btn-awg-up" type="button">Старт</button>
+              <button class="btn" id="btn-awg-restart" type="button">Рестарт</button>
+              <button class="btn" id="btn-awg-down" type="button">Стоп</button>
+              <button class="btn btn-primary" id="btn-awg-install" type="button">Установить</button>
+              <button class="btn btn-danger" id="btn-awg-uninstall" type="button">Удалить</button>
+            </div>
+
+            <div class="proxy-divider"></div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <span style="font-size: 13px; font-weight: 500;">Конфиги AWG</span>
+              <button class="btn btn-sm" id="btn-awg-add" type="button">+ Добавить конфиг</button>
+            </div>
+
+            <div class="proxy-list" id="awg-profiles-list"></div>
+          </div>
+
+          <!-- sing-box Card -->
+          <div class="proxy-card">
+            <div class="proxy-card-head">
+              <div>
+                <h2 class="proxy-title">sing-box (tun0)</h2>
+                <div class="proxy-sub">
+                  <span class="dot" id="sb-status-dot"></span>
+                  <span id="sb-status-text">Загрузка...</span>
+                </div>
+              </div>
+              <label class="check-pill" style="height: 32px; font-size: 12px;" title="Привязать sing-box (tun0) к PBR">
+                <input type="checkbox" id="chk-pbr-sb">
+                <span>PBR</span>
+              </label>
+            </div>
+
+            <div class="proxy-actions">
+              <button class="btn" id="btn-sb-start" type="button">Старт</button>
+              <button class="btn" id="btn-sb-restart" type="button">Рестарт</button>
+              <button class="btn" id="btn-sb-stop" type="button">Стоп</button>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <select class="select" id="sb-variant-select" style="width: 100%; height: 36px;">
+                <option value="standard">Обычный (sing-box)</option>
+                <option value="extended">Extended (GitHub release)</option>
+                <option value="compressed">Compressed (sing-box-tiny)</option>
+              </select>
+              <div class="proxy-actions">
+                <button class="btn btn-primary" id="btn-sb-install" type="button">Установить</button>
+                <button class="btn btn-danger" id="btn-sb-uninstall" type="button">Удалить</button>
+              </div>
+            </div>
+
+            <div class="proxy-divider"></div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <span style="font-size: 13px; font-weight: 500;">Подписки VPN</span>
+              <button class="btn btn-sm" id="btn-sb-add-sub" type="button">+ Подписка</button>
+            </div>
+            <div class="proxy-list" id="sb-subs-list" style="max-height: 150px;"></div>
+
+            <div class="proxy-divider"></div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <span style="font-size: 13px; font-weight: 500;">Прокси-серверы</span>
+              <button class="btn btn-sm" id="btn-sb-add-link" type="button">+ По ссылке</button>
+            </div>
+            <div class="proxy-list" id="sb-proxies-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Edit Group Modal -->
+<div class="modal-backdrop" id="edit-modal-backdrop" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="edit-modal-title">Редактировать группу</h2>
+      <button class="btn btn-icon btn-ghost" id="edit-modal-close" type="button" aria-label="Закрыть">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field-grid">
+        <div class="field">
+          <label for="edit-name">Название группы</label>
+          <input class="input" id="edit-name" type="text" placeholder="Например: YouTube">
+        </div>
+        <div class="field">
+          <label for="edit-iface">Интерфейс</label>
+          <select class="select" id="edit-iface"></select>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+        <div class="segmented">
+          <button class="seg-btn active" id="seg-domains" type="button">Домены (0/0)</button>
+          <button class="seg-btn" id="seg-subnets" type="button">Подсети (0/0)</button>
+        </div>
+        <input class="input" id="edit-filter" type="text" placeholder="Фильтр в списке" style="flex: 1; min-width: 160px;">
+      </div>
+
+      <div style="display: flex; gap: 8px;">
+        <input class="input" id="edit-add-input" type="text" placeholder="Домен или IP/CIDR (через пробел или запятую)" style="flex: 1;">
+        <button class="btn" id="edit-add-btn" type="button">Добавить</button>
+      </div>
+
+      <div class="item-list-box" id="edit-items-list"></div>
+
+      <div class="pager">
+        <span class="mono" id="edit-pager-info">0 из 0</span>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-sm" id="edit-prev" type="button">Назад</button>
+          <button class="btn btn-sm" id="edit-next" type="button">Вперёд</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="edit-cancel" type="button">Отмена</button>
+      <button class="btn btn-primary" id="edit-save" type="button">Сохранить группу</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm Delete Modal -->
+<div class="modal-backdrop" id="confirm-backdrop" aria-hidden="true">
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="confirm-title">Удалить группу</h2>
+      <button class="btn btn-icon btn-ghost" id="confirm-close" type="button" aria-label="Закрыть">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p style="margin: 0; color: var(--text-secondary);" id="confirm-text"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="confirm-cancel" type="button">Отмена</button>
+      <button class="btn btn-danger" id="confirm-ok" type="button">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Login Modal -->
+<div class="modal-backdrop" id="login-backdrop" aria-hidden="true">
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="login-title">Авторизация OpenWrt</h2>
+    </div>
+    <form id="login-form">
+      <div class="modal-body">
+        <p style="margin: 0; color: var(--text-secondary); font-size: 13px;">Введите учётные данные роутера для доступа к ubus.</p>
+        <div class="field">
+          <label for="login-user">Пользователь</label>
+          <input class="input" id="login-user" type="text" value="root" autocomplete="username" required>
+        </div>
+        <div class="field">
+          <label for="login-pass">Пароль</label>
+          <input class="input" id="login-pass" type="password" autocomplete="current-password" placeholder="Пароль LuCI">
+        </div>
+        <div id="login-error" style="color: var(--negative); font-size: 13px; display: none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="login-submit" type="submit" style="width: 100%;">Войти</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Applying Modal -->
+<div class="modal-backdrop" id="busy-backdrop" aria-hidden="true">
+  <div class="modal modal-sm" role="status" aria-live="polite">
+    <div class="modal-body" style="padding: 28px 24px; align-items: center; text-align: center;">
+      <span class="dot dot-accent" style="width: 10px; height: 10px;"></span>
+      <div style="font-weight: 500;" id="busy-title">Применение правил</div>
+      <div style="font-size: 13px; color: var(--text-secondary);" id="busy-desc">Сохранение групп и перезапуск PBR и dnsmasq</div>
+    </div>
+  </div>
+</div>
+
+<!-- Add AWG Profile Modal -->
+<div class="modal-backdrop" id="awg-modal-backdrop" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="awg-modal-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="awg-modal-title">Новый конфиг AmneziaWG</h2>
+      <button class="btn btn-icon btn-ghost" id="awg-modal-close" type="button" aria-label="Закрыть">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label for="awg-prof-name">Название</label>
+        <input class="input" id="awg-prof-name" type="text" placeholder="Например: NL-1">
+      </div>
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="awg-prof-conf">Содержимое .conf</label>
+          <button class="btn btn-sm btn-ghost" id="btn-awg-file" type="button">Загрузить .conf</button>
+          <input id="file-awg-conf" type="file" accept=".conf,.txt" style="display: none;">
+        </div>
+        <textarea class="textarea" id="awg-prof-conf" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = ...&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = ..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="awg-modal-cancel" type="button">Отмена</button>
+      <button class="btn btn-primary" id="awg-modal-save" type="button">Сохранить конфиг</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add sing-box Proxy Link Modal -->
+<div class="modal-backdrop" id="sblink-modal-backdrop" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sblink-modal-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="sblink-modal-title">Добавить прокси по ссылке</h2>
+      <button class="btn btn-icon btn-ghost" id="sblink-modal-close" type="button" aria-label="Закрыть">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label for="sblink-name">Название (необязательно)</label>
+        <input class="input" id="sblink-name" type="text" placeholder="Возьмётся из #тега ссылки">
+      </div>
+      <div class="field">
+        <label for="sblink-uri">Ссылки (vless://, vmess://, trojan://, ss://, hy2:// — по одной в строке)</label>
+        <textarea class="textarea" id="sblink-uri" placeholder="vless://..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="sblink-modal-cancel" type="button">Отмена</button>
+      <button class="btn btn-primary" id="sblink-modal-save" type="button">Добавить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add sing-box Subscription Modal -->
+<div class="modal-backdrop" id="sbsub-modal-backdrop" aria-hidden="true">
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="sbsub-modal-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="sbsub-modal-title">Подключить подписку VPN</h2>
+      <button class="btn btn-icon btn-ghost" id="sbsub-modal-close" type="button" aria-label="Закрыть">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label for="sbsub-name">Название</label>
+        <input class="input" id="sbsub-name" type="text" placeholder="Моя подписка">
+      </div>
+      <div class="field">
+        <label for="sbsub-url">URL подписки</label>
+        <input class="input" id="sbsub-url" type="url" placeholder="https://...">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" id="sbsub-modal-cancel" type="button">Отмена</button>
+      <button class="btn btn-primary" id="sbsub-modal-save" type="button">Загрузить</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+<script>
+(function() {
+  'use strict';
+
+  var SID_KEY = 'pbr_ubus_sid';
+  var rpcSeq = 1;
+
+  var state = {
+    sid: null,
+    groups: [],
+    interfaces: ['awg0', 'wan', 'ignore'],
+    searchQuery: '',
+    dirty: false,
+    activeTab: 'groups',
+    expandedGroupId: null,
+    expandUi: {},
+    dragIdx: -1,
+    monitorEnabled: false,
+    monitorEntries: [],
+    monitorFilter: '',
+    onlyDirect: false,
+    autoRefreshTimer: null,
+    targetGroupId: ''
+  };
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function(k) {
+        var v = attrs[k];
+        if (v === null || v === undefined || v === false) return;
+        if (k === 'class') node.className = v;
+        else if (k === 'text') node.textContent = v;
+        else if (k.indexOf('on') === 0 && typeof v === 'function') {
+          node.addEventListener(k.slice(2).toLowerCase(), v);
+        } else if (k === 'checked' || k === 'disabled' || k === 'selected') {
+          if (v) node[k] = true;
+        } else {
+          node.setAttribute(k, v);
+        }
+      });
+    }
+    if (children !== undefined && children !== null) {
+      if (!Array.isArray(children)) children = [children];
+      children.forEach(function(ch) {
+        if (ch === null || ch === undefined || ch === false) return;
+        node.appendChild(typeof ch === 'string' ? document.createTextNode(ch) : ch);
+      });
+    }
+    return node;
+  }
+
+  function toast(message, kind) {
+    var host = document.getElementById('toast-host');
+    var dotClass = kind === 'error' ? 'dot-negative' : (kind === 'success' ? 'dot-positive' : 'dot-accent');
+    var node = el('div', { class: 'toast' }, [
+      el('span', { class: 'dot ' + dotClass, style: 'margin-top: 6px;' }),
+      el('span', { text: message })
+    ]);
+    host.appendChild(node);
+    setTimeout(function() {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }, 4200);
+  }
+
+  function readSidFromHash() {
+    var h = location.hash || '';
+    var m = h.match(/sid=([a-fA-F0-9]+)/);
+    if (m && m[1]) {
+      localStorage.setItem(SID_KEY, m[1]);
+      history.replaceState(null, '', location.pathname + location.search);
+      return m[1];
+    }
+    return localStorage.getItem(SID_KEY) || '00000000000000000000000000000000';
+  }
+
+  function ubusCall(object, method, params) {
+    var sid = '00000000000000000000000000000000';
+    return fetch('/ubus', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: rpcSeq++,
+        method: 'call',
+        params: [sid, object, method, params || {}]
+      })
+    }).then(function(res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function(data) {
+      if (data.error) throw new Error(data.error.message || 'Ошибка ubus');
+      var res = data.result;
+      if (!Array.isArray(res)) throw new Error('Некорректный ответ ubus');
+      if (res[0] !== 0) throw new Error('ubus code ' + res[0]);
+      return res[1] || {};
+    });
+  }
+
+  function genId() {
+    return Math.random().toString(16).slice(2, 10);
+  }
+
+  function normList(arr) {
+    var seen = {};
+    var out = [];
+    (arr || []).forEach(function(item) {
+      var val = (typeof item === 'string') ? item.trim() : ((item && item.value) ? String(item.value).trim() : '');
+      var en = (typeof item === 'string') ? true : (item && item.enable !== false);
+      if (val && !seen[val]) {
+        seen[val] = true;
+        out.push({ value: val, enable: en });
+      }
+    });
+    return out;
+  }
+
+  function normGroups(raw) {
+    return (raw || []).map(function(g) {
+      return {
+        id: g.id || genId(),
+        name: g.name || 'Без названия',
+        enable: !!g.enable,
+        interface: g.interface || 'awg0',
+        domains: normList(g.domains),
+        subnets: normList(g.subnets)
+      };
+    });
+  }
+
+  function countEnabled(arr) {
+    var n = 0;
+    (arr || []).forEach(function(x) { if (x.enable !== false) n++; });
+    return n;
+  }
+
+  function updateStats() {
+    var active = 0, doms = 0, subs = 0;
+    state.groups.forEach(function(g) {
+      if (g.enable) {
+        active++;
+        doms += countEnabled(g.domains);
+        subs += countEnabled(g.subnets);
+      }
+    });
+    document.getElementById('stat-groups').textContent = active + ' / ' + state.groups.length;
+    document.getElementById('stat-domains').textContent = doms.toLocaleString('ru-RU');
+    document.getElementById('stat-subnets').textContent = subs.toLocaleString('ru-RU');
+    document.getElementById('nav-count-groups').textContent = String(state.groups.length);
+    document.getElementById('nav-count-monitor').textContent = String(state.monitorEntries.length);
+
+    var dirtyBadge = document.getElementById('dirty-badge');
+    var statusEl = document.getElementById('stat-status');
+    var statusMeta = document.getElementById('stat-status-meta');
+    var applyTop = document.getElementById('btn-apply-top');
+    var applyMob = document.getElementById('btn-apply-mobile');
+
+    if (state.dirty) {
+      dirtyBadge.classList.remove('hidden');
+      statusEl.textContent = 'Есть правки';
+      statusMeta.innerHTML = '<span class="dot dot-warning"></span><span>Нажмите «Сохранить и применить»</span>';
+      applyTop.className = 'btn btn-accent';
+      applyMob.className = 'btn btn-sm btn-accent';
+    } else {
+      dirtyBadge.classList.add('hidden');
+      statusEl.textContent = 'Применена';
+      statusMeta.innerHTML = '<span class="dot dot-positive"></span><span>Готово к работе</span>';
+      applyTop.className = 'btn btn-primary';
+      applyMob.className = 'btn btn-sm btn-primary';
+    }
+  }
+
+  function makeSwitch(checked, onChange) {
+    var inp = el('input', { type: 'checkbox', checked: checked });
+    inp.addEventListener('change', function(ev) { onChange(ev.target.checked); });
+    return el('label', { class: 'switch' }, [inp, el('span', { class: 'switch-track' })]);
+  }
+
+  function makeIfaceSelect(current, onChange) {
+    var sel = el('select', { class: 'select iface-select' }, state.interfaces.map(function(iface) {
+      return el('option', { value: iface, selected: current === iface, text: iface });
+    }));
+    sel.addEventListener('change', function(ev) { onChange(ev.target.value); });
+    return sel;
+  }
+
+  function moveGroup(fromIdx, toIdx) {
+    if (toIdx < 0 || toIdx >= state.groups.length || fromIdx === toIdx) return;
+    var item = state.groups.splice(fromIdx, 1)[0];
+    state.groups.splice(toIdx, 0, item);
+    state.dirty = true;
+    renderGroups();
+  }
+
+  function toggleExpandGroup(g) {
+    if (state.expandedGroupId === g.id) {
+      state.expandedGroupId = null;
+    } else {
+      state.expandedGroupId = g.id;
+      var q = (state.searchQuery || '').trim();
+      var ui = state.expandUi[g.id] || { tab: 'domains', filter: '', page: 0 };
+      if (q) {
+        var domHits = g.domains.some(function(d) { return d.value.toLowerCase().indexOf(q.toLowerCase()) !== -1; });
+        var subHits = g.subnets.some(function(s) { return s.value.toLowerCase().indexOf(q.toLowerCase()) !== -1; });
+        if (!domHits && subHits) ui.tab = 'subnets';
+        else if (domHits) ui.tab = 'domains';
+        ui.filter = q;
+        ui.page = 0;
+      }
+      state.expandUi[g.id] = ui;
+    }
+    renderGroups();
+  }
+
+  function buildInlineEditor(g, idx) {
+    var ui = state.expandUi[g.id] || (state.expandUi[g.id] = { tab: 'domains', filter: '', page: 0 });
+    var pageSize = 50;
+
+    var nameInp = el('input', { class: 'input', type: 'text', value: g.name, placeholder: 'Название группы' });
+    nameInp.addEventListener('input', function(ev) {
+      g.name = ev.target.value;
+      state.dirty = true;
+      updateStats();
+    });
+
+    var ifaceSel = el('select', { class: 'select' }, state.interfaces.map(function(iface) {
+      return el('option', { value: iface, selected: g.interface === iface, text: iface });
+    }));
+    ifaceSel.addEventListener('change', function(ev) {
+      g.interface = ev.target.value;
+      state.dirty = true;
+      updateStats();
+    });
+
+    var segDom = el('button', { class: 'seg-btn' + (ui.tab === 'domains' ? ' active' : ''), type: 'button' });
+    var segSub = el('button', { class: 'seg-btn' + (ui.tab === 'subnets' ? ' active' : ''), type: 'button' });
+    var filterInp = el('input', { class: 'input', type: 'text', value: ui.filter || '', placeholder: 'Фильтр внутри группы', style: 'flex: 1; min-width: 160px;' });
+    var addInp = el('input', { class: 'input', type: 'text', placeholder: 'Добавить домен или IP/CIDR (через пробел/запятую)', style: 'flex: 1;' });
+    var listBox = el('div', { class: 'item-list-box', style: 'max-height: 280px;' });
+    var pagerInfo = el('span', { class: 'mono' });
+    var prevBtn = el('button', { class: 'btn btn-sm', type: 'button', text: 'Назад' });
+    var nextBtn = el('button', { class: 'btn btn-sm', type: 'button', text: 'Вперёд' });
+
+    function updateTabs() {
+      segDom.textContent = 'Домены (' + countEnabled(g.domains) + '/' + g.domains.length + ')';
+      segSub.textContent = 'Подсети (' + countEnabled(g.subnets) + '/' + g.subnets.length + ')';
+      segDom.className = 'seg-btn' + (ui.tab === 'domains' ? ' active' : '');
+      segSub.className = 'seg-btn' + (ui.tab === 'subnets' ? ' active' : '');
+    }
+
+    function renderItems() {
+      updateTabs();
+      var list = ui.tab === 'domains' ? g.domains : g.subnets;
+      var q = (ui.filter || '').toLowerCase();
+      var filtered = [];
+      list.forEach(function(item, i) {
+        if (!q || item.value.toLowerCase().indexOf(q) !== -1) filtered.push({ item: item, idx: i });
+      });
+      var totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      if (ui.page >= totalPages) ui.page = totalPages - 1;
+      var slice = filtered.slice(ui.page * pageSize, (ui.page + 1) * pageSize);
+
+      listBox.innerHTML = '';
+      if (slice.length === 0) {
+        listBox.appendChild(el('div', { class: 'empty-state', style: 'padding: 24px;' }, 'Список пуст'));
+      } else {
+        slice.forEach(function(entry) {
+          var it = entry.item;
+          var chk = el('input', { type: 'checkbox', checked: it.enable });
+          var valSpan = el('span', { class: 'item-val' + (it.enable ? '' : ' off'), text: it.value });
+          chk.addEventListener('change', function(ev) {
+            it.enable = ev.target.checked;
+            valSpan.className = 'item-val' + (it.enable ? '' : ' off');
+            state.dirty = true;
+            updateTabs();
+            updateStats();
+          });
+          var delBtn = el('button', {
+            class: 'btn btn-icon btn-sm btn-ghost btn-danger',
+            type: 'button',
+            text: '×',
+            onClick: function() {
+              list.splice(entry.idx, 1);
+              state.dirty = true;
+              renderItems();
+              updateStats();
+            }
+          });
+          listBox.appendChild(el('div', { class: 'item-row' }, [chk, valSpan, delBtn]));
+        });
+      }
+      pagerInfo.textContent = 'Показано ' + slice.length + ' из ' + filtered.length + ' · стр. ' + (ui.page + 1) + '/' + totalPages;
+      prevBtn.disabled = ui.page <= 0;
+      nextBtn.disabled = ui.page >= totalPages - 1;
+    }
+
+    function addEntries() {
+      var raw = addInp.value.trim();
+      if (!raw) return;
+      var list = ui.tab === 'domains' ? g.domains : g.subnets;
+      var existing = {};
+      list.forEach(function(x) { existing[x.value] = true; });
+      raw.split(/[\s,;]+/).forEach(function(tok) {
+        var v = tok.trim();
+        if (v && !existing[v]) {
+          existing[v] = true;
+          list.unshift({ value: v, enable: true });
+        }
+      });
+      addInp.value = '';
+      ui.page = 0;
+      state.dirty = true;
+      renderItems();
+      updateStats();
+    }
+
+    segDom.addEventListener('click', function() { ui.tab = 'domains'; ui.page = 0; renderItems(); });
+    segSub.addEventListener('click', function() { ui.tab = 'subnets'; ui.page = 0; renderItems(); });
+    filterInp.addEventListener('input', function(ev) { ui.filter = ev.target.value; ui.page = 0; renderItems(); });
+    addInp.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); addEntries(); } });
+    prevBtn.addEventListener('click', function() { if (ui.page > 0) { ui.page--; renderItems(); } });
+    nextBtn.addEventListener('click', function() { ui.page++; renderItems(); });
+
+    renderItems();
+
+    return el('div', { class: 'expand-box' }, [
+      el('div', { class: 'field' }, [el('label', { text: 'Название группы' }), nameInp]),
+      el('div', { style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 8px;' }, [
+        el('div', { class: 'segmented' }, [segDom, segSub]),
+        filterInp
+      ]),
+      el('div', { style: 'display: flex; gap: 8px;' }, [
+        addInp,
+        el('button', { class: 'btn', type: 'button', text: 'Добавить', onClick: addEntries })
+      ]),
+      listBox,
+      el('div', { class: 'pager' }, [
+        pagerInfo,
+        el('div', { style: 'display: flex; gap: 8px; align-items: center;' }, [
+          prevBtn,
+          nextBtn,
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: 'Свернуть',
+            onClick: function() { state.expandedGroupId = null; renderGroups(); }
+          })
+        ])
+      ])
+    ]);
+  }
+
+  function renderGroups() {
+    var tbody = document.getElementById('groups-tbody');
+    var cards = document.getElementById('groups-cards');
+    tbody.innerHTML = '';
+    cards.innerHTML = '';
+
+    var q = (state.searchQuery || '').trim().toLowerCase();
+    var shown = 0;
+
+    state.groups.forEach(function(g, idx) {
+      var domMatches = 0, subMatches = 0;
+      if (q) {
+        var inName = (g.name || '').toLowerCase().indexOf(q) !== -1;
+        g.domains.forEach(function(d) { if (d.value.toLowerCase().indexOf(q) !== -1) domMatches++; });
+        g.subnets.forEach(function(s) { if (s.value.toLowerCase().indexOf(q) !== -1) subMatches++; });
+        if (!inName && domMatches === 0 && subMatches === 0) return;
+      }
+      shown++;
+
+      var domText = countEnabled(g.domains) + ' / ' + g.domains.length;
+      var subText = countEnabled(g.subnets) + ' / ' + g.subnets.length;
+      var isExpanded = (state.expandedGroupId === g.id);
+      var matchBadge = (q && (domMatches + subMatches > 0))
+        ? el('span', { class: 'match-badge', text: 'совпадений: ' + (domMatches + subMatches) })
+        : null;
+
+      // Desktop row
+      var tr = el('tr', {
+        class: (g.enable ? '' : 'group-disabled'),
+        draggable: !q ? 'true' : 'false'
+      }, [
+        el('td', {}, el('div', { style: 'display: flex; align-items: center; gap: 2px;' }, [
+          el('span', { class: 'drag-handle', title: 'Перетащить', text: '⋮⋮' }),
+          el('button', {
+            class: 'btn btn-icon btn-sm btn-ghost',
+            type: 'button',
+            title: 'Выше',
+            disabled: idx === 0,
+            text: '↑',
+            onClick: function() { moveGroup(idx, idx - 1); }
+          }),
+          el('button', {
+            class: 'btn btn-icon btn-sm btn-ghost',
+            type: 'button',
+            title: 'Ниже',
+            disabled: idx === state.groups.length - 1,
+            text: '↓',
+            onClick: function() { moveGroup(idx, idx + 1); }
+          })
+        ])),
+        el('td', {}, makeSwitch(g.enable, function(val) {
+          g.enable = val;
+          state.dirty = true;
+          renderGroups();
+        })),
+        el('td', {}, [
+          el('button', {
+            class: 'group-name-btn',
+            type: 'button',
+            text: g.name,
+            onClick: function() { toggleExpandGroup(g); }
+          }),
+          matchBadge
+        ]),
+        el('td', { class: 'mono', style: 'color: var(--text-secondary);', text: domText }),
+        el('td', { class: 'mono', style: 'color: var(--text-secondary);', text: subText }),
+        el('td', {}, makeIfaceSelect(g.interface, function(val) {
+          g.interface = val;
+          state.dirty = true;
+          updateStats();
+        })),
+        el('td', {}, el('div', { class: 'row-actions' }, [
+          el('button', {
+            class: 'btn btn-sm ' + (isExpanded ? 'btn-accent' : 'btn-ghost'),
+            type: 'button',
+            text: isExpanded ? 'Свернуть' : 'Изменить',
+            onClick: function() { toggleExpandGroup(g); }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost btn-danger',
+            type: 'button',
+            text: 'Удалить',
+            onClick: function() { confirmDeleteGroup(g, idx); }
+          })
+        ]))
+      ]);
+
+      if (!q) {
+        tr.addEventListener('dragstart', function() { state.dragIdx = idx; tr.classList.add('dragging'); });
+        tr.addEventListener('dragend', function() { state.dragIdx = -1; tr.classList.remove('dragging'); });
+        tr.addEventListener('dragover', function(ev) { ev.preventDefault(); tr.classList.add('drag-over'); });
+        tr.addEventListener('dragleave', function() { tr.classList.remove('drag-over'); });
+        tr.addEventListener('drop', function(ev) {
+          ev.preventDefault();
+          tr.classList.remove('drag-over');
+          if (state.dragIdx >= 0 && state.dragIdx !== idx) moveGroup(state.dragIdx, idx);
+        });
+      }
+
+      tbody.appendChild(tr);
+
+      if (isExpanded) {
+        tbody.appendChild(el('tr', { class: 'expand-row' }, [
+          el('td', { colspan: '7' }, buildInlineEditor(g, idx))
+        ]));
+      }
+
+      // Mobile card
+      var mCardChildren = [
+        el('div', { class: 'm-card-head' }, [
+          el('div', { style: 'display: flex; align-items: center; flex-wrap: wrap; gap: 4px;' }, [
+            el('button', {
+              class: 'group-name-btn',
+              type: 'button',
+              style: 'font-size: 15px;',
+              text: g.name,
+              onClick: function() { toggleExpandGroup(g); }
+            }),
+            matchBadge
+          ]),
+          makeSwitch(g.enable, function(val) {
+            g.enable = val;
+            state.dirty = true;
+            renderGroups();
+          })
+        ]),
+        el('div', { class: 'm-card-meta' }, [
+          el('span', { class: 'mono', text: 'Домены ' + domText + ' · Подсети ' + subText }),
+          makeIfaceSelect(g.interface, function(val) {
+            g.interface = val;
+            state.dirty = true;
+            updateStats();
+          })
+        ]),
+        el('div', { class: 'm-card-actions' }, [
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            disabled: idx === 0,
+            text: '↑',
+            onClick: function() { moveGroup(idx, idx - 1); }
+          }),
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            disabled: idx === state.groups.length - 1,
+            text: '↓',
+            onClick: function() { moveGroup(idx, idx + 1); }
+          }),
+          el('button', {
+            class: 'btn btn-sm ' + (isExpanded ? 'btn-accent' : ''),
+            type: 'button',
+            style: 'flex: 1;',
+            text: isExpanded ? 'Свернуть' : 'Изменить',
+            onClick: function() { toggleExpandGroup(g); }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-danger',
+            type: 'button',
+            text: 'Удалить',
+            onClick: function() { confirmDeleteGroup(g, idx); }
+          })
+        ])
+      ];
+      if (isExpanded) {
+        mCardChildren.push(buildInlineEditor(g, idx));
+      }
+      cards.appendChild(el('div', { class: 'm-card' + (g.enable ? '' : ' group-disabled') }, mCardChildren));
+    });
+
+    if (shown === 0) {
+      tbody.appendChild(el('tr', {}, el('td', { colspan: '7' }, el('div', { class: 'empty-state' }, 'Группы не найдены'))));
+      cards.appendChild(el('div', { class: 'm-card empty-state' }, 'Группы не найдены'));
+    }
+
+    syncTargetGroupSelect();
+    updateStats();
+  }
+
+  function syncTargetGroupSelect() {
+    var sel = document.getElementById('target-group-select');
+    if (!sel) return;
+    if (!state.targetGroupId && state.groups.length) {
+      state.targetGroupId = state.groups[0].id;
+    }
+    sel.innerHTML = '';
+    state.groups.forEach(function(g) {
+      sel.appendChild(el('option', {
+        value: g.id,
+        selected: g.id === state.targetGroupId,
+        text: g.name
+      }));
+    });
+  }
+
+  function renderMonitor() {
+    var toggleBtn = document.getElementById('btn-monitor-toggle');
+    var dot = document.getElementById('monitor-dot');
+    var label = document.getElementById('monitor-toggle-label');
+    if (state.monitorEnabled) {
+      dot.className = 'dot dot-positive';
+      label.textContent = 'Мониторинг: вкл';
+      toggleBtn.style.borderColor = 'rgba(76, 195, 138, 0.35)';
+    } else {
+      dot.className = 'dot';
+      label.textContent = 'Мониторинг: выкл';
+      toggleBtn.style.borderColor = '';
+    }
+
+    var tbody = document.getElementById('monitor-tbody');
+    var cards = document.getElementById('monitor-cards');
+    tbody.innerHTML = '';
+    cards.innerHTML = '';
+
+    var q = (state.monitorFilter || '').toLowerCase();
+    var shown = 0;
+
+    (state.monitorEntries || []).forEach(function(e) {
+      if (state.onlyDirect && e.via_pbr) return;
+      if (q) {
+        var hit = (e.domain || '').toLowerCase().indexOf(q) !== -1 ||
+          (e.ip || '').indexOf(q) !== -1 ||
+          (e.client || '').indexOf(q) !== -1;
+        if (!hit) return;
+      }
+      shown++;
+
+      var routeText = e.via_pbr
+        ? ('awg0' + (e.group ? ' · ' + e.group : ' · nftset'))
+        : 'WAN';
+      var routeBadge = el('span', { class: 'route-tag' + (e.via_pbr ? ' pbr' : '') }, [
+        el('span', { class: 'dot ' + (e.via_pbr ? 'dot-accent' : '') }),
+        el('span', { text: routeText })
+      ]);
+
+      var addDomBtn = el('button', {
+        class: 'btn btn-sm',
+        type: 'button',
+        text: '+ Домен',
+        onClick: function() { addFromMonitor(e.domain, 'domain'); }
+      });
+
+      var actionBtns = [addDomBtn];
+      if (e.ip) {
+        actionBtns.push(el('button', {
+          class: 'btn btn-sm',
+          type: 'button',
+          text: '+ IP',
+          onClick: function() { addFromMonitor(e.ip + '/32', 'subnet'); }
+        }));
+      }
+
+      var shortTime = (e.time || '').split(/\s+/).pop() || '';
+      tbody.appendChild(el('tr', {}, [
+        el('td', { class: 'mono', style: 'font-size: 12px; color: var(--text-muted);', title: e.time || '', text: shortTime }),
+        el('td', { class: 'mono', style: 'font-size: 13px;', title: e.domain, text: e.domain }),
+        el('td', { class: 'mono', style: 'font-size: 12px; color: var(--text-secondary);', title: e.ip || '', text: e.ip || '—' }),
+        el('td', { class: 'mono', style: 'font-size: 12px; color: var(--text-muted);', title: e.client || '', text: e.client }),
+        el('td', { title: routeText }, routeBadge),
+        el('td', { style: 'overflow: visible;' }, el('div', { class: 'row-actions' }, actionBtns))
+      ]));
+
+      // Mobile card
+      var mActions = [
+        el('button', {
+          class: 'btn btn-sm',
+          type: 'button',
+          style: 'flex: 1;',
+          text: '+ Домен',
+          onClick: function() { addFromMonitor(e.domain, 'domain'); }
+        })
+      ];
+      if (e.ip) {
+        mActions.push(el('button', {
+          class: 'btn btn-sm',
+          type: 'button',
+          style: 'flex: 1;',
+          text: '+ IP /32',
+          onClick: function() { addFromMonitor(e.ip + '/32', 'subnet'); }
+        }));
+      }
+
+      cards.appendChild(el('div', { class: 'm-card' }, [
+        el('div', { class: 'm-card-head' }, [
+          el('span', { class: 'mono', style: 'font-size: 13px; word-break: break-all;', text: e.domain }),
+          el('span', { class: 'route-tag' + (e.via_pbr ? ' pbr' : '') }, [
+            el('span', { class: 'dot ' + (e.via_pbr ? 'dot-accent' : '') }),
+            el('span', { text: routeText })
+          ])
+        ]),
+        el('div', { class: 'm-card-meta mono', style: 'font-size: 12px;' }, [
+          el('span', { text: (e.ip || '—') + ' · ' + (e.client || '') }),
+          el('span', { style: 'color: var(--text-muted);', text: e.time || '' })
+        ]),
+        el('div', { class: 'm-card-actions' }, mActions)
+      ]));
+    });
+
+    if (shown === 0) {
+      var msg = state.monitorEnabled
+        ? 'Запросов пока нет. Откройте сайт на устройстве и нажмите «Обновить».'
+        : 'Мониторинг выключен. Включите его кнопкой выше, чтобы видеть DNS-запросы.';
+      tbody.appendChild(el('tr', {}, el('td', { colspan: '6' }, el('div', { class: 'empty-state' }, msg))));
+      cards.appendChild(el('div', { class: 'm-card empty-state' }, msg));
+    }
+
+    updateStats();
+  }
+
+  function addFromMonitor(value, kind) {
+    var gid = state.targetGroupId || (state.groups[0] && state.groups[0].id);
+    if (!gid) {
+      toast('Сначала создайте группу', 'error');
+      return;
+    }
+    var grp = state.groups.find(function(x) { return x.id === gid; });
+    if (!grp) return;
+    var list = kind === 'subnet' ? grp.subnets : grp.domains;
+    if (list.some(function(x) { return x.value === value; })) {
+      toast(value + ' уже есть в группе «' + grp.name + '»');
+      return;
+    }
+    ubusCall('pbr-groups', 'add_item', { group_id: gid, kind: kind, value: value }).then(function(res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Ошибка добавления');
+      if (!res.duplicate) list.unshift({ value: value, enable: true });
+      state.dirty = true;
+      renderGroups();
+      toast('Добавлено ' + value + ' в «' + grp.name + '»', 'success');
+    }).catch(function(err) {
+      toast('Ошибка: ' + err.message, 'error');
+    });
+  }
+
+  function reloadMonitor() {
+    return ubusCall('pbr-groups', 'get_recent_queries', {}).then(function(res) {
+      state.monitorEnabled = !!(res && res.enabled);
+      state.monitorEntries = (res && Array.isArray(res.entries)) ? res.entries : [];
+      renderMonitor();
+    }).catch(function(err) {
+      toast('Ошибка мониторинга: ' + err.message, 'error');
+    });
+  }
+
+  function loadAll() {
+    return Promise.all([
+      ubusCall('pbr-groups', 'get_groups', {}),
+      ubusCall('pbr-groups', 'get_recent_queries', {})
+    ]).then(function(results) {
+      var data = results[0] || {};
+      var mon = results[1] || {};
+      state.groups = normGroups(data.groups);
+      state.interfaces = (Array.isArray(data.interfaces) && data.interfaces.length) ? data.interfaces : ['awg0', 'wan', 'ignore'];
+      state.monitorEnabled = !!(mon && mon.enabled);
+      state.monitorEntries = (mon && Array.isArray(mon.entries)) ? mon.entries : [];
+      state.dirty = false;
+      renderGroups();
+      renderMonitor();
+    }).catch(function(err) {
+      if (err.message !== 'Требуется авторизация' && err.message !== 'Сессия истекла') {
+        toast('Ошибка загрузки: ' + err.message, 'error');
+      }
+    });
+  }
+
+  function setModalOpen(id, open) {
+    var node = document.getElementById(id);
+    if (!node) return;
+    node.classList.toggle('open', open);
+    node.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+
+  function saveAndApply() {
+    setModalOpen('busy-backdrop', true);
+
+    var payload = JSON.stringify({ groups: state.groups });
+    var chunkSize = 24576;
+    var chunks = [];
+    for (var i = 0; i < payload.length; i += chunkSize) {
+      chunks.push(payload.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) chunks.push('{"groups":[]}');
+
+    var chain = Promise.resolve();
+    chunks.forEach(function(ch, idx) {
+      chain = chain.then(function() {
+        return ubusCall('pbr-groups', 'save_chunk', { idx: idx, total: chunks.length, chunk: ch }).then(function(res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Ошибка сохранения');
+        });
+      });
+    });
+
+    return chain.then(function() {
+      return ubusCall('pbr-groups', 'apply', {});
+    }).then(function(res) {
+      setModalOpen('busy-backdrop', false);
+      state.dirty = false;
+      updateStats();
+      toast('Применено: ' + res.domains + ' доменов и ' + res.subnets + ' подсетей для awg0', 'success');
+      if (state.activeTab === 'monitor') {
+        setTimeout(reloadMonitor, 3000);
+      }
+    }).catch(function(err) {
+      setModalOpen('busy-backdrop', false);
+      toast('Ошибка применения: ' + err.message, 'error');
+    });
+  }
+
+  // Edit Group Modal
+  var editCtx = null;
+
+  function openEditModal(group, isNew) {
+    editCtx = {
+      group: group,
+      isNew: isNew,
+      domains: group.domains.map(function(x) { return { value: x.value, enable: x.enable }; }),
+      subnets: group.subnets.map(function(x) { return { value: x.value, enable: x.enable }; }),
+      tab: 'domains',
+      filter: '',
+      page: 0,
+      pageSize: 50
+    };
+
+    document.getElementById('edit-modal-title').textContent = isNew ? 'Новая группа' : 'Редактировать: ' + group.name;
+    document.getElementById('edit-name').value = group.name || '';
+
+    var ifaceSel = document.getElementById('edit-iface');
+    ifaceSel.innerHTML = '';
+    state.interfaces.forEach(function(iface) {
+      ifaceSel.appendChild(el('option', { value: iface, selected: group.interface === iface, text: iface }));
+    });
+
+    document.getElementById('edit-filter').value = '';
+    document.getElementById('edit-add-input').value = '';
+    renderEditItems();
+    setModalOpen('edit-modal-backdrop', true);
+    setTimeout(function() { document.getElementById('edit-name').focus(); }, 60);
+  }
+
+  function closeEditModal() {
+    setModalOpen('edit-modal-backdrop', false);
+    editCtx = null;
+  }
+
+  function updateEditTabs() {
+    if (!editCtx) return;
+    var segDom = document.getElementById('seg-domains');
+    var segSub = document.getElementById('seg-subnets');
+    segDom.textContent = 'Домены (' + countEnabled(editCtx.domains) + '/' + editCtx.domains.length + ')';
+    segSub.textContent = 'Подсети (' + countEnabled(editCtx.subnets) + '/' + editCtx.subnets.length + ')';
+    segDom.className = 'seg-btn' + (editCtx.tab === 'domains' ? ' active' : '');
+    segSub.className = 'seg-btn' + (editCtx.tab === 'subnets' ? ' active' : '');
+  }
+
+  function renderEditItems() {
+    if (!editCtx) return;
+    updateEditTabs();
+    var list = editCtx.tab === 'domains' ? editCtx.domains : editCtx.subnets;
+    var q = editCtx.filter.toLowerCase();
+    var filtered = [];
+    list.forEach(function(item, idx) {
+      if (!q || item.value.toLowerCase().indexOf(q) !== -1) {
+        filtered.push({ item: item, idx: idx });
+      }
+    });
+
+    var totalPages = Math.max(1, Math.ceil(filtered.length / editCtx.pageSize));
+    if (editCtx.page >= totalPages) editCtx.page = totalPages - 1;
+    var slice = filtered.slice(editCtx.page * editCtx.pageSize, (editCtx.page + 1) * editCtx.pageSize);
+
+    var host = document.getElementById('edit-items-list');
+    host.innerHTML = '';
+
+    if (slice.length === 0) {
+      host.appendChild(el('div', { class: 'empty-state', style: 'padding: 32px;' }, 'Список пуст'));
+    } else {
+      slice.forEach(function(entry) {
+        var it = entry.item;
+        var chk = el('input', { type: 'checkbox', checked: it.enable });
+        var valSpan = el('span', { class: 'item-val' + (it.enable ? '' : ' off'), text: it.value });
+        chk.addEventListener('change', function(ev) {
+          it.enable = ev.target.checked;
+          valSpan.className = 'item-val' + (it.enable ? '' : ' off');
+          updateEditTabs();
+        });
+        var delBtn = el('button', {
+          class: 'btn btn-icon btn-sm btn-ghost btn-danger',
+          type: 'button',
+          title: 'Удалить',
+          onClick: function() {
+            list.splice(entry.idx, 1);
+            renderEditItems();
+          }
+        }, el('span', { text: '×', style: 'font-size: 16px;' }));
+
+        host.appendChild(el('div', { class: 'item-row' }, [chk, valSpan, delBtn]));
+      });
+    }
+
+    document.getElementById('edit-pager-info').textContent =
+      'Показано ' + slice.length + ' из ' + filtered.length + ' · стр. ' + (editCtx.page + 1) + '/' + totalPages;
+    document.getElementById('edit-prev').disabled = editCtx.page <= 0;
+    document.getElementById('edit-next').disabled = editCtx.page >= totalPages - 1;
+  }
+
+  function addEditEntries() {
+    if (!editCtx) return;
+    var inp = document.getElementById('edit-add-input');
+    var raw = inp.value.trim();
+    if (!raw) return;
+    var list = editCtx.tab === 'domains' ? editCtx.domains : editCtx.subnets;
+    var existing = {};
+    list.forEach(function(x) { existing[x.value] = true; });
+    raw.split(/[\s,;]+/).forEach(function(tok) {
+      var v = tok.trim();
+      if (v && !existing[v]) {
+        existing[v] = true;
+        list.unshift({ value: v, enable: true });
+      }
+    });
+    inp.value = '';
+    editCtx.page = 0;
+    renderEditItems();
+  }
+
+  // Confirm Delete Modal
+  var pendingDeleteIdx = -1;
+  function confirmDeleteGroup(group, idx) {
+    pendingDeleteIdx = idx;
+    document.getElementById('confirm-text').textContent = 'Удалить группу «' + group.name + '» и все её правила?';
+    setModalOpen('confirm-backdrop', true);
+  }
+  function closeConfirmModal() {
+    setModalOpen('confirm-backdrop', false);
+    pendingDeleteIdx = -1;
+  }
+
+  // Login Modal
+  function openLoginModal() {
+    document.getElementById('login-error').style.display = 'none';
+    setModalOpen('login-backdrop', true);
+    setTimeout(function() { document.getElementById('login-pass').focus(); }, 60);
+  }
+  function closeLoginModal() {
+    setModalOpen('login-backdrop', false);
+  }
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    document.getElementById('pane-groups').style.display = tab === 'groups' ? 'flex' : 'none';
+    document.getElementById('pane-monitor').style.display = tab === 'monitor' ? 'flex' : 'none';
+    document.getElementById('pane-proxy').style.display = tab === 'proxy' ? 'flex' : 'none';
+    var titles = { groups: 'Группы правил', monitor: 'Мониторинг DNS', proxy: 'Прокси' };
+    document.getElementById('page-title').textContent = titles[tab] || 'Группы правил';
+
+    document.querySelectorAll('[data-tab]').forEach(function(btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+    });
+
+    if (tab === 'monitor') reloadMonitor();
+    else if (tab === 'proxy') reloadProxy();
+  }
+
+  // ================= PROXY UI LOGIC =================
+  var jobPollTimer = null;
+
+  function fmtBytes(n) {
+    if (!n || n <= 0) return '0 B';
+    var units = ['B', 'KB', 'MB', 'GB'];
+    var i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return n.toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+  }
+
+  function pollProxyJob() {
+    if (jobPollTimer) clearInterval(jobPollTimer);
+    var box = document.getElementById('proxy-job-box');
+    var logEl = document.getElementById('proxy-job-log');
+    var dot = document.getElementById('proxy-job-dot');
+    var title = document.getElementById('proxy-job-title');
+    box.style.display = 'flex';
+    function tick() {
+      ubusCall('pbr-groups', 'proxy_job_status', {}).then(function(res) {
+        logEl.textContent = res.log || '';
+        logEl.scrollTop = logEl.scrollHeight;
+        if (res.running) {
+          dot.className = 'dot dot-accent';
+          title.textContent = 'Выполнение задачи...';
+        } else {
+          clearInterval(jobPollTimer);
+          jobPollTimer = null;
+          if (res.state === 'done') {
+            dot.className = 'dot dot-positive';
+            title.textContent = 'Задача завершена';
+            toast('Операция успешно завершена', 'success');
+          } else {
+            dot.className = 'dot dot-negative';
+            title.textContent = 'Ошибка выполнения';
+            toast('Задача завершилась с ошибкой', 'error');
+          }
+          reloadProxy();
+        }
+      }).catch(function() {
+        clearInterval(jobPollTimer);
+        jobPollTimer = null;
+      });
+    }
+    tick();
+    jobPollTimer = setInterval(tick, 1500);
+  }
+
+  function renderProxy(data) {
+    var awg = (data && data.awg) || {};
+    var sb = (data && data.singbox) || {};
+
+    // AWG status
+    var awgDot = document.getElementById('awg-status-dot');
+    var awgText = document.getElementById('awg-status-text');
+    if (!awg.installed) {
+      awgDot.className = 'dot';
+      awgText.textContent = 'Не установлен';
+    } else if (awg.up) {
+      awgDot.className = 'dot dot-positive';
+      awgText.textContent = 'Активен' + (awg.ip ? ' · ' + awg.ip : '');
+    } else {
+      awgDot.className = 'dot dot-warning';
+      awgText.textContent = 'Установлен · Остановлен';
+    }
+    document.getElementById('chk-pbr-awg').checked = !!awg.pbr_bound;
+    document.getElementById('awg-meta-line').textContent = awg.up
+      ? ('Endpoint: ' + (awg.endpoint || '—') + ' · RX ' + fmtBytes(awg.rx) + ' / TX ' + fmtBytes(awg.tx))
+      : (awg.installed ? 'Интерфейс awg0 выключен' : 'Установите пакеты из 2Grey/awg-openwrt');
+
+    var awgList = document.getElementById('awg-profiles-list');
+    awgList.innerHTML = '';
+    var profs = awg.profiles || [];
+    if (profs.length === 0) {
+      awgList.appendChild(el('div', { class: 'empty-state', style: 'padding: 20px;' }, 'Нет сохранённых конфигов AWG'));
+    } else {
+      profs.forEach(function(p) {
+        var isAct = (p.id === awg.active_id);
+        awgList.appendChild(el('div', { class: 'proxy-item' + (isAct ? ' active' : '') }, [
+          el('div', { class: 'proxy-item-info' }, [
+            el('span', { class: 'proxy-item-name', text: p.name }),
+            el('span', { class: 'proxy-item-meta', text: (p.endpoint || '—') + (p.address ? ' · ' + p.address : '') })
+          ]),
+          el('div', { class: 'row-actions' }, [
+            el('button', {
+              class: 'btn btn-sm ' + (isAct ? 'btn-accent' : ''),
+              type: 'button',
+              text: isAct ? 'Активен' : 'Включить',
+              onClick: function() {
+                ubusCall('pbr-groups', 'awg_activate_profile', { id: p.id }).then(function(r) {
+                  if (!r.ok) throw new Error(r.error || 'Ошибка');
+                  toast('Переключено на ' + p.name, 'success');
+                  setTimeout(reloadProxy, 1500);
+                }).catch(function(e) { toast('Ошибка: ' + e.message, 'error'); });
+              }
+            }),
+            el('button', {
+              class: 'btn btn-sm btn-ghost btn-danger',
+              type: 'button',
+              text: '×',
+              onClick: function() {
+                ubusCall('pbr-groups', 'awg_delete_profile', { id: p.id }).then(reloadProxy);
+              }
+            })
+          ])
+        ]));
+      });
+    }
+
+    // sing-box status
+    var sbDot = document.getElementById('sb-status-dot');
+    var sbText = document.getElementById('sb-status-text');
+    if (!sb.installed) {
+      sbDot.className = 'dot';
+      sbText.textContent = 'Не установлен';
+    } else if (sb.running) {
+      sbDot.className = 'dot dot-positive';
+      sbText.textContent = 'Запущен' + (sb.tun_up ? ' · tun0' : '') + (sb.version ? ' · ' + sb.version : '');
+    } else {
+      sbDot.className = 'dot dot-warning';
+      sbText.textContent = 'Остановлен' + (sb.version ? ' · ' + sb.version : '');
+    }
+    document.getElementById('chk-pbr-sb').checked = !!sb.pbr_bound;
+
+    var subsList = document.getElementById('sb-subs-list');
+    subsList.innerHTML = '';
+    var subs = sb.subscriptions || [];
+    if (subs.length === 0) {
+      subsList.appendChild(el('div', { class: 'empty-state', style: 'padding: 16px;' }, 'Подписок нет'));
+    } else {
+      subs.forEach(function(s) {
+        subsList.appendChild(el('div', { class: 'proxy-item' }, [
+          el('div', { class: 'proxy-item-info' }, [
+            el('span', { class: 'proxy-item-name', text: s.name }),
+            el('span', { class: 'proxy-item-meta', text: (s.count || 0) + ' серверов' })
+          ]),
+          el('div', { class: 'row-actions' }, [
+            el('button', {
+              class: 'btn btn-sm',
+              type: 'button',
+              text: 'Обновить',
+              onClick: function() {
+                toast('Обновление подписки...');
+                ubusCall('pbr-groups', 'singbox_refresh_sub', { id: s.id }).then(function(r) {
+                  if (!r.ok) throw new Error(r.error || 'Ошибка');
+                  toast('Загружено серверов: ' + r.count, 'success');
+                  reloadProxy();
+                }).catch(function(e) { toast('Ошибка: ' + e.message, 'error'); });
+              }
+            }),
+            el('button', {
+              class: 'btn btn-sm btn-ghost btn-danger',
+              type: 'button',
+              text: '×',
+              onClick: function() {
+                ubusCall('pbr-groups', 'singbox_delete_sub', { id: s.id }).then(reloadProxy);
+              }
+            })
+          ])
+        ]));
+      });
+    }
+
+    var proxList = document.getElementById('sb-proxies-list');
+    proxList.innerHTML = '';
+    var proxies = sb.proxies || [];
+    if (proxies.length === 0) {
+      proxList.appendChild(el('div', { class: 'empty-state', style: 'padding: 20px;' }, 'Добавьте подписку или вставьте ссылку прокси'));
+    } else {
+      proxies.forEach(function(p) {
+        var isAct = (p.id === sb.active_id);
+        proxList.appendChild(el('div', { class: 'proxy-item' + (isAct ? ' active' : '') }, [
+          el('div', { class: 'proxy-item-info' }, [
+            el('span', { class: 'proxy-item-name', text: p.name }),
+            el('span', { class: 'proxy-item-meta', text: p.type + ' · ' + p.server + ':' + p.port })
+          ]),
+          el('div', { class: 'row-actions' }, [
+            el('button', {
+              class: 'btn btn-sm ' + (isAct ? 'btn-accent' : ''),
+              type: 'button',
+              text: isAct ? 'Активен' : 'Выбрать',
+              onClick: function() {
+                ubusCall('pbr-groups', 'singbox_activate', { id: p.id }).then(function(r) {
+                  if (!r.ok) throw new Error(r.error || 'Ошибка');
+                  toast('sing-box переключён на ' + p.name, 'success');
+                  setTimeout(reloadProxy, 1500);
+                }).catch(function(e) { toast('Ошибка: ' + e.message, 'error'); });
+              }
+            }),
+            el('button', {
+              class: 'btn btn-sm btn-ghost btn-danger',
+              type: 'button',
+              text: '×',
+              onClick: function() {
+                ubusCall('pbr-groups', 'singbox_delete_proxy', { id: p.id }).then(reloadProxy);
+              }
+            })
+          ])
+        ]));
+      });
+    }
+  }
+
+  function reloadProxy() {
+    return ubusCall('pbr-groups', 'get_proxy_status', {}).then(renderProxy).catch(function(e) {
+      toast('Ошибка статуса прокси: ' + e.message, 'error');
+    });
+  }
+
+  document.getElementById('btn-job-close').addEventListener('click', function() {
+    document.getElementById('proxy-job-box').style.display = 'none';
+  });
+  document.getElementById('btn-awg-install').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'proxy_install', { target: 'awg', variant: 'standard' }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      pollProxyJob();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+  document.getElementById('btn-awg-uninstall').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'proxy_uninstall', { target: 'awg' }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      pollProxyJob();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+  document.getElementById('btn-awg-up').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'awg_control', { action: 'up' }).then(function() { toast('Запуск awg0...'); setTimeout(reloadProxy, 1500); });
+  });
+  document.getElementById('btn-awg-restart').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'awg_control', { action: 'restart' }).then(function() { toast('Перезапуск awg0...'); setTimeout(reloadProxy, 2000); });
+  });
+  document.getElementById('btn-awg-down').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'awg_control', { action: 'down' }).then(function() { toast('Остановка awg0...'); setTimeout(reloadProxy, 1500); });
+  });
+  document.getElementById('chk-pbr-awg').addEventListener('change', function(ev) {
+    ubusCall('pbr-groups', 'pbr_bind_proxy', { iface: 'awg0', enabled: ev.target.checked }).then(function() {
+      toast('Привязка awg0 к PBR обновлена', 'success');
+    });
+  });
+
+  document.getElementById('btn-sb-install').addEventListener('click', function() {
+    var v = document.getElementById('sb-variant-select').value;
+    ubusCall('pbr-groups', 'proxy_install', { target: 'sing-box', variant: v }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      pollProxyJob();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+  document.getElementById('btn-sb-uninstall').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'proxy_uninstall', { target: 'sing-box' }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      pollProxyJob();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+  document.getElementById('btn-sb-start').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'singbox_control', { action: 'start' }).then(function() { toast('Запуск sing-box...'); setTimeout(reloadProxy, 1500); });
+  });
+  document.getElementById('btn-sb-restart').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'singbox_control', { action: 'restart' }).then(function() { toast('Перезапуск sing-box...'); setTimeout(reloadProxy, 1500); });
+  });
+  document.getElementById('btn-sb-stop').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'singbox_control', { action: 'stop' }).then(function() { toast('Остановка sing-box...'); setTimeout(reloadProxy, 1500); });
+  });
+  document.getElementById('chk-pbr-sb').addEventListener('change', function(ev) {
+    ubusCall('pbr-groups', 'pbr_bind_proxy', { iface: 'singbox', enabled: ev.target.checked }).then(function() {
+      toast('Привязка sing-box к PBR обновлена', 'success');
+    });
+  });
+
+  // AWG modal
+  document.getElementById('btn-awg-add').addEventListener('click', function() {
+    document.getElementById('awg-prof-name').value = '';
+    document.getElementById('awg-prof-conf').value = '';
+    setModalOpen('awg-modal-backdrop', true);
+  });
+  document.getElementById('awg-modal-close').addEventListener('click', function() { setModalOpen('awg-modal-backdrop', false); });
+  document.getElementById('awg-modal-cancel').addEventListener('click', function() { setModalOpen('awg-modal-backdrop', false); });
+  document.getElementById('btn-awg-file').addEventListener('click', function() { document.getElementById('file-awg-conf').click(); });
+  document.getElementById('file-awg-conf').addEventListener('change', function(ev) {
+    var f = ev.target.files[0];
+    if (!f) return;
+    if (!document.getElementById('awg-prof-name').value.trim()) {
+      document.getElementById('awg-prof-name').value = f.name.replace(/\.conf$/i, '');
+    }
+    var r = new FileReader();
+    r.onload = function(e) { document.getElementById('awg-prof-conf').value = e.target.result; };
+    r.readAsText(f);
+    ev.target.value = '';
+  });
+  document.getElementById('awg-modal-save').addEventListener('click', function() {
+    var name = document.getElementById('awg-prof-name').value.trim();
+    var conf = document.getElementById('awg-prof-conf').value.trim();
+    ubusCall('pbr-groups', 'awg_save_profile', { id: '', name: name, conf: conf }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      setModalOpen('awg-modal-backdrop', false);
+      toast('Конфиг AWG сохранён', 'success');
+      reloadProxy();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  // sing-box link modal
+  document.getElementById('btn-sb-add-link').addEventListener('click', function() {
+    document.getElementById('sblink-name').value = '';
+    document.getElementById('sblink-uri').value = '';
+    setModalOpen('sblink-modal-backdrop', true);
+  });
+  document.getElementById('sblink-modal-close').addEventListener('click', function() { setModalOpen('sblink-modal-backdrop', false); });
+  document.getElementById('sblink-modal-cancel').addEventListener('click', function() { setModalOpen('sblink-modal-backdrop', false); });
+  document.getElementById('sblink-modal-save').addEventListener('click', function() {
+    var name = document.getElementById('sblink-name').value.trim();
+    var uri = document.getElementById('sblink-uri').value.trim();
+    ubusCall('pbr-groups', 'singbox_add_link', { name: name, uri: uri }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      setModalOpen('sblink-modal-backdrop', false);
+      toast('Добавлено прокси: ' + r.added, 'success');
+      reloadProxy();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  // sing-box sub modal
+  document.getElementById('btn-sb-add-sub').addEventListener('click', function() {
+    document.getElementById('sbsub-name').value = '';
+    document.getElementById('sbsub-url').value = '';
+    setModalOpen('sbsub-modal-backdrop', true);
+  });
+  document.getElementById('sbsub-modal-close').addEventListener('click', function() { setModalOpen('sbsub-modal-backdrop', false); });
+  document.getElementById('sbsub-modal-cancel').addEventListener('click', function() { setModalOpen('sbsub-modal-backdrop', false); });
+  document.getElementById('sbsub-modal-save').addEventListener('click', function() {
+    var name = document.getElementById('sbsub-name').value.trim() || 'Подписка';
+    var url = document.getElementById('sbsub-url').value.trim();
+    toast('Загрузка подписки...');
+    ubusCall('pbr-groups', 'singbox_add_sub', { name: name, url: url }).then(function(r) {
+      if (!r.ok) throw new Error(r.error || 'Ошибка');
+      setModalOpen('sbsub-modal-backdrop', false);
+      toast('Подписка добавлена, серверов: ' + r.count, 'success');
+      reloadProxy();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  // Init
+  state.sid = readSidFromHash();
+  document.getElementById('sidebar-host').textContent = location.hostname || 'router';
+
+  var luciUrl = location.protocol + '//' + location.hostname + '/cgi-bin/luci/admin/services/pbr-groups';
+  document.getElementById('luci-back-link').href = luciUrl;
+  document.getElementById('luci-back-mobile').href = luciUrl;
+
+  // Bind events
+  document.querySelectorAll('[data-tab]').forEach(function(btn) {
+    btn.addEventListener('click', function() { switchTab(btn.getAttribute('data-tab')); });
+  });
+
+  document.getElementById('groups-search').addEventListener('input', function(ev) {
+    state.searchQuery = ev.target.value;
+    state.expandedGroupId = null;
+    renderGroups();
+  });
+
+  function openNewGroup() {
+    var ng = {
+      id: genId(),
+      name: 'Новая группа',
+      enable: true,
+      interface: 'awg0',
+      domains: [],
+      subnets: []
+    };
+    state.groups.unshift(ng);
+    state.expandedGroupId = ng.id;
+    state.dirty = true;
+    switchTab('groups');
+    renderGroups();
+  }
+
+  document.getElementById('btn-new-group').addEventListener('click', openNewGroup);
+  document.getElementById('btn-apply-top').addEventListener('click', saveAndApply);
+  document.getElementById('btn-apply-mobile').addEventListener('click', saveAndApply);
+
+  document.getElementById('btn-export').addEventListener('click', function() {
+    var blob = new Blob([JSON.stringify({ groups: state.groups }, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'pbr-groups.json';
+    a.click();
+  });
+
+  var fileInput = document.getElementById('file-import');
+  document.getElementById('btn-import').addEventListener('click', function() { fileInput.click(); });
+  fileInput.addEventListener('change', function(ev) {
+    var file = ev.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        var parsed = JSON.parse(e.target.result);
+        if (!parsed || !Array.isArray(parsed.groups)) throw new Error('Неверный формат файла');
+        if (parsed.groups[0] && Array.isArray(parsed.groups[0].rules)) {
+          state.groups = parsed.groups.map(function(g) {
+            var doms = [], subs = [], seenD = {}, seenS = {};
+            (g.rules || []).forEach(function(r) {
+              var val = (r.rule || '').trim();
+              if (!val) return;
+              if (r.type === 'namespace' || r.type === 'domain') {
+                if (!seenD[val]) { seenD[val] = true; doms.push({ value: val, enable: r.enable !== false }); }
+              } else if (r.type === 'subnet') {
+                if (!seenS[val]) { seenS[val] = true; subs.push({ value: val, enable: r.enable !== false }); }
+              } else if (r.type === 'wildcard') {
+                if (val === 'aiplatform.*.rep.googleapis.com') val = 'rep.googleapis.com';
+                else if (val.indexOf('*.') === 0) val = val.slice(2);
+                if (val && !seenD[val]) { seenD[val] = true; doms.push({ value: val, enable: r.enable !== false }); }
+              }
+            });
+            return {
+              id: g.id || genId(),
+              name: g.name || 'Без названия',
+              enable: !!g.enable,
+              interface: (g.interface === 'Mihomo' || !g.interface) ? 'awg0' : g.interface,
+              domains: doms,
+              subnets: subs
+            };
+          });
+        } else {
+          state.groups = normGroups(parsed.groups);
+        }
+        state.dirty = true;
+        renderGroups();
+        toast('Импортировано групп: ' + state.groups.length + '. Нажмите «Сохранить и применить».', 'success');
+      } catch (err) {
+        toast('Ошибка импорта: ' + err.message, 'error');
+      }
+      fileInput.value = '';
+    };
+    reader.readAsText(file);
+  });
+
+  function setAutoRefresh(on) {
+    var chk = document.getElementById('chk-auto-refresh');
+    if (chk) chk.checked = !!on;
+    if (state.autoRefreshTimer) {
+      clearInterval(state.autoRefreshTimer);
+      state.autoRefreshTimer = null;
+    }
+    if (on) {
+      state.autoRefreshTimer = setInterval(function() {
+        if (state.activeTab === 'monitor' && state.monitorEnabled) reloadMonitor();
+      }, 3000);
+    }
+  }
+
+  // Monitor controls
+  document.getElementById('btn-monitor-toggle').addEventListener('click', function() {
+    var next = !state.monitorEnabled;
+    ubusCall('pbr-groups', 'set_monitor', { enabled: next }).then(function() {
+      state.monitorEnabled = next;
+      renderMonitor();
+      if (next) {
+        toast('Мониторинг DNS включён, dnsmasq перезапускается...');
+        setAutoRefresh(true);
+        setTimeout(reloadMonitor, 1800);
+      } else {
+        setAutoRefresh(false);
+        toast('Мониторинг DNS выключен');
+      }
+    }).catch(function(err) { toast('Ошибка: ' + err.message, 'error'); });
+  });
+  document.getElementById('btn-monitor-refresh').addEventListener('click', reloadMonitor);
+  document.getElementById('btn-monitor-clear').addEventListener('click', function() {
+    ubusCall('pbr-groups', 'clear_log', {}).then(function() {
+      return reloadMonitor();
+    }).catch(function(err) { toast('Ошибка: ' + err.message, 'error'); });
+  });
+  document.getElementById('monitor-search').addEventListener('input', function(ev) {
+    state.monitorFilter = ev.target.value;
+    renderMonitor();
+  });
+  document.getElementById('chk-only-direct').addEventListener('change', function(ev) {
+    state.onlyDirect = ev.target.checked;
+    renderMonitor();
+  });
+  document.getElementById('chk-auto-refresh').addEventListener('change', function(ev) {
+    setAutoRefresh(ev.target.checked);
+  });
+  document.getElementById('target-group-select').addEventListener('change', function(ev) {
+    state.targetGroupId = ev.target.value;
+  });
+
+  // Edit Modal events
+  document.getElementById('edit-modal-close').addEventListener('click', closeEditModal);
+  document.getElementById('edit-cancel').addEventListener('click', closeEditModal);
+  document.getElementById('seg-domains').addEventListener('click', function() {
+    if (!editCtx) return;
+    editCtx.tab = 'domains';
+    editCtx.page = 0;
+    renderEditItems();
+  });
+  document.getElementById('seg-subnets').addEventListener('click', function() {
+    if (!editCtx) return;
+    editCtx.tab = 'subnets';
+    editCtx.page = 0;
+    renderEditItems();
+  });
+  document.getElementById('edit-filter').addEventListener('input', function(ev) {
+    if (!editCtx) return;
+    editCtx.filter = ev.target.value;
+    editCtx.page = 0;
+    renderEditItems();
+  });
+  document.getElementById('edit-add-btn').addEventListener('click', addEditEntries);
+  document.getElementById('edit-add-input').addEventListener('keydown', function(ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); addEditEntries(); }
+  });
+  document.getElementById('edit-prev').addEventListener('click', function() {
+    if (editCtx && editCtx.page > 0) { editCtx.page--; renderEditItems(); }
+  });
+  document.getElementById('edit-next').addEventListener('click', function() {
+    if (editCtx) { editCtx.page++; renderEditItems(); }
+  });
+  document.getElementById('edit-save').addEventListener('click', function() {
+    if (!editCtx) return;
+    var g = editCtx.group;
+    g.name = document.getElementById('edit-name').value.trim() || 'Без названия';
+    g.interface = document.getElementById('edit-iface').value;
+    g.domains = editCtx.domains;
+    g.subnets = editCtx.subnets;
+    if (editCtx.isNew) state.groups.unshift(g);
+    state.dirty = true;
+    closeEditModal();
+    renderGroups();
+  });
+
+  // Confirm Modal events
+  document.getElementById('confirm-close').addEventListener('click', closeConfirmModal);
+  document.getElementById('confirm-cancel').addEventListener('click', closeConfirmModal);
+  document.getElementById('confirm-ok').addEventListener('click', function() {
+    if (pendingDeleteIdx >= 0) {
+      state.groups.splice(pendingDeleteIdx, 1);
+      state.dirty = true;
+      renderGroups();
+    }
+    closeConfirmModal();
+  });
+
+  // Login events (disabled: unauthenticated LAN access)
+  var logoutBtn = document.getElementById('btn-logout');
+  if (logoutBtn) logoutBtn.addEventListener('click', function() {
+    localStorage.removeItem(SID_KEY);
+    state.sid = null;
+  });
+  document.getElementById('login-form').addEventListener('submit', function(ev) {
+    ev.preventDefault();
+    var user = document.getElementById('login-user').value.trim() || 'root';
+    var pass = document.getElementById('login-pass').value;
+    var errBox = document.getElementById('login-error');
+    errBox.style.display = 'none';
+    ubusCall('session', 'login', { username: user, password: pass, timeout: 3600 }, true).then(function(res) {
+      if (!res || !res.ubus_rpc_session) throw new Error('Неверный логин или пароль');
+      state.sid = res.ubus_rpc_session;
+      localStorage.setItem(SID_KEY, state.sid);
+      document.getElementById('login-pass').value = '';
+      closeLoginModal();
+      loadAll();
+    }).catch(function(err) {
+      errBox.textContent = err.message || 'Ошибка входа';
+      errBox.style.display = 'block';
+    });
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Escape') {
+      if (document.getElementById('edit-modal-backdrop').classList.contains('open')) closeEditModal();
+      if (document.getElementById('confirm-backdrop').classList.contains('open')) closeConfirmModal();
+    } else if (ev.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+      ev.preventDefault();
+      var target = state.activeTab === 'groups' ? 'groups-search' : 'monitor-search';
+      document.getElementById(target).focus();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      saveAndApply();
+    }
+  });
+
+  loadAll();
+})();
+</script>
+</body>
+</html>

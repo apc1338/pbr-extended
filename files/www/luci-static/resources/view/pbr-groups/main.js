@@ -681,9 +681,25 @@ return view.extend({
 			}
 		});
 
+		var standaloneUrl = 'http://' + location.hostname + ':8088/' +
+			((window.L && L.env && L.env.sessionid) ? ('#sid=' + encodeURIComponent(L.env.sessionid)) : '');
+
+		var openStandaloneBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button-action',
+			'click': function() {
+				window.open(standaloneUrl, '_blank', 'noopener');
+			}
+		}, 'Открыть веб-интерфейс (:8088)');
+
 		var viewEl = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, 'PBR Groups'),
-			E('div', { 'class': 'cbi-map-descr' }, 'Управление группами доменов и подсетей для Policy Routing (awg0) + живой мониторинг DNS.'),
+			E('div', { 'style': 'display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px;' }, [
+				E('div', {}, [
+					E('h2', { 'style': 'margin-bottom: 4px;' }, 'PBR Extended'),
+					E('div', { 'class': 'cbi-map-descr' }, 'Управление группами доменов и подсетей для Policy Routing (awg0 / sing-box) + живой мониторинг DNS.')
+				]),
+				openStandaloneBtn
+			]),
 			E('div', { 'id': 'pbr-groups-stats', 'style': 'margin-bottom: 12px; font-weight: bold;' }, ''),
 			E('ul', { 'class': 'cbi-tabmenu' }, [
 				E('li', { 'id': 'pbr-tab-groups', 'class': 'cbi-tab' }, [

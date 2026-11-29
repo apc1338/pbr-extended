@@ -1,10 +1,10 @@
 {
 	"admin/services/pbr-groups": {
-		"title": "PBR Groups",
+		"title": "PBR Extended",
 		"order": 91,
 		"action": {
 			"type": "view",
-			"path": "pbr-groups/main"
+			"path": "pbr-groups/index"
 		},
 		"depends": {
 			"acl": [
