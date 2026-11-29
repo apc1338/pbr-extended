@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-REPO_RAW="https://raw.githubusercontent.com/apc1338/pbr-groups-plugin/main/files"
+REPO_RAW="https://raw.githubusercontent.com/apc1338/pbr-extended/main/files"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Error: run as root" >&2
